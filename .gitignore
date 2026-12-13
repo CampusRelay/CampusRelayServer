@@ -17,3 +17,9 @@ venv/
 *.db
 *.sqlite3
 *.log
+
+# Local operator tooling that is not part of the application
+.dsh-remote/
+install-dsh-server.sh
+open-server-dsh.cmd
+open-server-dsh.ps1

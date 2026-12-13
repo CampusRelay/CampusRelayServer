@@ -111,10 +111,13 @@ uv pip compile requirements.txt --python-version 3.14 --python-platform x86_64-m
 | 上传暂存目录 | `/opt/campus-relay/incoming` |
 | 版本目录 | `/opt/campus-relay/releases/<commit-sha>` |
 | 当前版本软链接 | `/opt/campus-relay/current` |
+| 依赖环境 | `/opt/campus-relay/venvs/<requirements.lock 哈希>` |
+| 迁移前备份 | `/opt/campus-relay/backups/pre-<sha>-<时间>.dump` |
 | 环境变量文件 | `/etc/campus-relay/server.env` |
 | systemd 服务 | `campusrelay-api.service` |
 | Uvicorn 监听 | `127.0.0.1:8101` |
 | 健康检查 | `http://127.0.0.1:8101/health` |
+| 公网入口 | `https://cr.orlyn.top`（CI 部署后会额外验证一次） |
 
 部署通过 GitHub Actions、`cloudflared access ssh` 和 `rsync` 传输文件。SSH 主机沿用 `ssh.orlyn.top`，不会要求 Cloudflare Service Token。
 
@@ -181,10 +184,13 @@ bash /opt/campus-relay/incoming/deploy/activate.sh <完整的40位Git提交SHA>
 2. 将代码复制到独立 release 目录；
 3. 按 `requirements.lock` 的内容哈希复用依赖环境，缺失时才创建并安装；
 4. 从 `/etc/campus-relay/server.env` 读取生产环境变量；
-5. 执行 `alembic upgrade head`；
-6. 原子切换 `current` 软链接并重启 `campusrelay-api.service`；
-7. 轮询 `/health`；失败时恢复上一个版本并重启服务；
-8. 成功后清理旧版本与旧依赖环境（保留当前、上一个，以及最近 `KEEP_RELEASES=5` 个版本和 `KEEP_VENVS=3` 个未被引用的环境）。
+5. 用 `pg_dump` 把数据库备份到 `BACKUP_DIR`（保留最近 `KEEP_BACKUPS=10` 份；找不到 `pg_dump` 时告警跳过，备份失败则中止部署）；
+6. 执行 `alembic upgrade head`；
+7. 原子切换 `current` 软链接并重启 `campusrelay-api.service`；
+8. 轮询本机 `/health`；失败时恢复上一个版本并重启服务；
+9. 成功后清理旧版本与旧依赖环境（保留当前、上一个，以及最近 `KEEP_RELEASES=5` 个版本和 `KEEP_VENVS=3` 个未被引用的环境）。
+
+部署 job 结束后还会从 CI 侧请求一次 `https://cr.orlyn.top/health` 和 `/health/database`，覆盖隧道与反向代理这一层——本机健康检查通过但公网入口不可用时，这次部署会被标记为失败。
 
 数据库迁移本身不会自动反向回滚。新增迁移应保持向后兼容；涉及破坏性结构变更时，必须单独设计迁移与回滚方案。
 
