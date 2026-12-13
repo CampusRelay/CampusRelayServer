@@ -5,12 +5,18 @@ APP_ROOT="${APP_ROOT:-/opt/campus-relay}"
 INCOMING_DIR="${INCOMING_DIR:-${APP_ROOT}/incoming}"
 RELEASES_DIR="${RELEASES_DIR:-${APP_ROOT}/releases}"
 CURRENT_LINK="${CURRENT_LINK:-${APP_ROOT}/current}"
+VENVS_DIR="${VENVS_DIR:-${APP_ROOT}/venvs}"
+PIP_CACHE_DIR="${PIP_CACHE_DIR:-${APP_ROOT}/.cache/pip}"
 ENV_FILE="${ENV_FILE:-/etc/campus-relay/server.env}"
 SERVICE_NAME="${SERVICE_NAME:-campusrelay-api.service}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8101/health}"
 DATABASE_HEALTH_URL="${DATABASE_HEALTH_URL:-http://127.0.0.1:8101/health/database}"
 HEALTH_ATTEMPTS="${HEALTH_ATTEMPTS:-15}"
 HEALTH_DELAY="${HEALTH_DELAY:-2}"
+
+# Keep the pip download cache between deploys; every release directory is new,
+# so without this every deploy re-downloads the same wheels.
+export PIP_CACHE_DIR
 
 DEPLOY_SHA="${1:-}"
 if [[ ! "${DEPLOY_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -47,9 +53,27 @@ rm -rf -- "${NEW_RELEASE}"
 mkdir -p "${NEW_RELEASE}"
 cp -a "${INCOMING_DIR}/." "${NEW_RELEASE}/"
 
-python3.14 -m venv "${NEW_RELEASE}/.venv"
-"${NEW_RELEASE}/.venv/bin/pip" install --disable-pip-version-check --upgrade pip
-"${NEW_RELEASE}/.venv/bin/pip" install --disable-pip-version-check -r "${NEW_RELEASE}/requirements.txt"
+# One environment per requirements.txt content, shared by every release that
+# pins the same dependencies: a deploy that does not touch requirements.txt
+# reuses the existing environment instead of rebuilding it.
+mkdir -p "${VENVS_DIR}"
+REQUIREMENTS_HASH="$(sha256sum "${NEW_RELEASE}/requirements.txt" | cut -d' ' -f1)"
+SHARED_VENV="${VENVS_DIR}/${REQUIREMENTS_HASH:0:16}"
+
+if [[ -f "${SHARED_VENV}/.complete" ]]; then
+    echo "复用依赖环境: ${SHARED_VENV}"
+else
+    echo "创建依赖环境: ${SHARED_VENV}"
+    rm -rf -- "${SHARED_VENV}"
+    python3.14 -m venv "${SHARED_VENV}"
+    "${SHARED_VENV}/bin/pip" install --disable-pip-version-check --upgrade pip
+    "${SHARED_VENV}/bin/pip" install --disable-pip-version-check -r "${NEW_RELEASE}/requirements.txt"
+    touch "${SHARED_VENV}/.complete"
+fi
+
+# The unit file starts /opt/campus-relay/current/.venv/bin/uvicorn, so every
+# release needs a .venv; point it at the shared environment.
+ln -sfn "${SHARED_VENV}" "${NEW_RELEASE}/.venv"
 
 # server.env 是受管理员控制的 shell-compatible KEY=VALUE 文件。
 set -a
@@ -100,4 +124,3 @@ done
 
 rollback
 exit 1
-
