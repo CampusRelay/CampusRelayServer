@@ -81,6 +81,26 @@ pytest -q
 
 GitHub Actions 的 CI 使用临时 PostgreSQL 16 服务，不依赖开发者本机数据库。
 
+### 静态检查
+
+CI 的 `Static checks` job 会跑 Ruff 和 mypy，两者都必须通过才能合并：
+
+```powershell
+pip install -r requirements-dev.txt
+ruff check app tests migrations verify_database.py
+mypy
+```
+
+配置在 `pyproject.toml`：Ruff 只启用 `E4/E7/E9/F`（真实错误，不含格式类规则），mypy 以 Python 3.14 为目标、只检查 `app/`。
+
+### 依赖锁定
+
+`requirements.txt` 是带范围的上游声明，`requirements.lock` 是实际安装的精确版本，CI 与生产部署都装 lock。改动 `requirements.txt` 后必须重新生成，否则 `Static checks` 会失败：
+
+```powershell
+uv pip compile requirements.txt --python-version 3.14 --python-platform x86_64-manylinux_2_28 --no-header --no-annotate -o requirements.lock
+```
+
 ## 生产部署架构
 
 生产环境与现有网站/监控服务隔离：
@@ -159,11 +179,12 @@ bash /opt/campus-relay/incoming/deploy/activate.sh <完整的40位Git提交SHA>
 
 1. 验证提交 SHA 和上传目录结构；
 2. 将代码复制到独立 release 目录；
-3. 创建该版本的虚拟环境并安装 `requirements.txt`；
+3. 按 `requirements.lock` 的内容哈希复用依赖环境，缺失时才创建并安装；
 4. 从 `/etc/campus-relay/server.env` 读取生产环境变量；
 5. 执行 `alembic upgrade head`；
 6. 原子切换 `current` 软链接并重启 `campusrelay-api.service`；
-7. 轮询 `/health`；失败时恢复上一个版本并重启服务。
+7. 轮询 `/health`；失败时恢复上一个版本并重启服务；
+8. 成功后清理旧版本与旧依赖环境（保留当前、上一个，以及最近 `KEEP_RELEASES=5` 个版本和 `KEEP_VENVS=3` 个未被引用的环境）。
 
 数据库迁移本身不会自动反向回滚。新增迁移应保持向后兼容；涉及破坏性结构变更时，必须单独设计迁移与回滚方案。
 

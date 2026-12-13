@@ -13,6 +13,8 @@ HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8101/health}"
 DATABASE_HEALTH_URL="${DATABASE_HEALTH_URL:-http://127.0.0.1:8101/health/database}"
 HEALTH_ATTEMPTS="${HEALTH_ATTEMPTS:-15}"
 HEALTH_DELAY="${HEALTH_DELAY:-2}"
+KEEP_RELEASES="${KEEP_RELEASES:-5}"
+KEEP_VENVS="${KEEP_VENVS:-3}"
 
 # Keep the pip download cache between deploys; every release directory is new,
 # so without this every deploy re-downloads the same wheels.
@@ -66,11 +68,15 @@ rm -rf -- "${NEW_RELEASE}"
 mkdir -p "${NEW_RELEASE}"
 cp -a "${INCOMING_DIR}/." "${NEW_RELEASE}/"
 
-# One environment per requirements.txt content, shared by every release that
-# pins the same dependencies: a deploy that does not touch requirements.txt
-# reuses the existing environment instead of rebuilding it.
+# One environment per locked dependency set, shared by every release that pins
+# the same versions: a deploy that does not touch the lock reuses the existing
+# environment instead of rebuilding it.
 mkdir -p "${VENVS_DIR}"
-REQUIREMENTS_HASH="$(sha256sum "${NEW_RELEASE}/requirements.txt" | cut -d' ' -f1)"
+REQUIREMENTS_FILE="${NEW_RELEASE}/requirements.lock"
+if [[ ! -f "${REQUIREMENTS_FILE}" ]]; then
+    REQUIREMENTS_FILE="${NEW_RELEASE}/requirements.txt"
+fi
+REQUIREMENTS_HASH="$(sha256sum "${REQUIREMENTS_FILE}" | cut -d' ' -f1)"
 SHARED_VENV="${VENVS_DIR}/${REQUIREMENTS_HASH:0:16}"
 
 if [[ -f "${SHARED_VENV}/.complete" ]]; then
@@ -80,7 +86,7 @@ else
     rm -rf -- "${SHARED_VENV}"
     python3.14 -m venv "${SHARED_VENV}"
     "${SHARED_VENV}/bin/pip" install --disable-pip-version-check --upgrade pip
-    "${SHARED_VENV}/bin/pip" install --disable-pip-version-check -r "${NEW_RELEASE}/requirements.txt"
+    "${SHARED_VENV}/bin/pip" install --disable-pip-version-check -r "${REQUIREMENTS_FILE}"
     touch "${SHARED_VENV}/.complete"
 fi
 
@@ -127,8 +133,61 @@ if ! sudo -n systemctl restart "${SERVICE_NAME}"; then
     exit 1
 fi
 
+# 只保留最近若干个版本和依赖环境，避免 RELEASES_DIR / VENVS_DIR 无限增长。
+# 当前版本、上一个版本，以及任何仍被保留下来的版本所引用的环境都不会被删除。
+prune_releases_and_venvs() {
+    local kept index dir target
+    local -a keep=("${NEW_RELEASE}" "${PREVIOUS_RELEASE}")
+    local -A referenced=()
+
+    index=0
+    while IFS= read -r dir; do
+        if [[ -z "${dir}" ]]; then
+            continue
+        fi
+        kept=0
+        for target in "${keep[@]}"; do
+            if [[ -n "${target}" && "${dir}" == "${target}" ]]; then
+                kept=1
+            fi
+        done
+        if (( kept )); then
+            continue
+        fi
+        index=$((index + 1))
+        if (( index > KEEP_RELEASES )); then
+            echo "清理旧版本: ${dir}"
+            rm -rf -- "${dir}"
+        fi
+    done < <(find "${RELEASES_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+
+    while IFS= read -r dir; do
+        target="$(readlink -f "${dir}/.venv" 2>/dev/null || true)"
+        if [[ -n "${target}" ]]; then
+            referenced["${target}"]=1
+        fi
+    done < <(find "${RELEASES_DIR}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
+    referenced["${SHARED_VENV}"]=1
+
+    index=0
+    while IFS= read -r dir; do
+        if [[ -z "${dir}" ]]; then
+            continue
+        fi
+        if [[ -n "${referenced[${dir}]:-}" ]]; then
+            continue
+        fi
+        index=$((index + 1))
+        if (( index > KEEP_VENVS )); then
+            echo "清理旧依赖环境: ${dir}"
+            rm -rf -- "${dir}"
+        fi
+    done < <(find "${VENVS_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+}
+
 for ((attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt++)); do
     if curl -fsS --max-time 5 "${HEALTH_URL}" >/dev/null && curl -fsS --max-time 5 "${DATABASE_HEALTH_URL}" >/dev/null; then
+        prune_releases_and_venvs || true
         echo "部署成功: ${DEPLOY_SHA}"
         exit 0
     fi

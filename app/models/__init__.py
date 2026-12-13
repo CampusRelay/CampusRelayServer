@@ -380,7 +380,7 @@ class PlatformAdmin(Base):
 
 # Teacher registration models
 from sqlalchemy import Integer, ForeignKey, DateTime, String, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import mapped_column
 from app.database import Base
 
 
@@ -456,8 +456,6 @@ class SchoolJoinCode(Base):
 
 
 # Classroom creation review requests
-from sqlalchemy import UniqueConstraint as _UniqueConstraint
-
 class ClassroomCreationRequest(Base):
     __tablename__ = "classroom_creation_requests"
 

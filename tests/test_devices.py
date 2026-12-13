@@ -9,7 +9,6 @@ from app.models import (
     Classroom,
     Device,
     DeviceBinding,
-    PlatformAdmin,
     School,
     SchoolMembership,
     User,
