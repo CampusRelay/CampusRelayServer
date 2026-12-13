@@ -164,3 +164,10 @@ jobs:
       - name: Activate deployment
         run: |
           ssh ssh.orlyn.top "bash /opt/campus-relay/incoming/deploy/activate.sh ${GITHUB_SHA}"
+
+      - name: Verify the public endpoint
+        run: |
+          curl -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors \
+            https://cr.orlyn.top/health
+          curl -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors \
+            https://cr.orlyn.top/health/database

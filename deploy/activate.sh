@@ -15,6 +15,8 @@ HEALTH_ATTEMPTS="${HEALTH_ATTEMPTS:-15}"
 HEALTH_DELAY="${HEALTH_DELAY:-2}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 KEEP_VENVS="${KEEP_VENVS:-3}"
+BACKUP_DIR="${BACKUP_DIR:-${APP_ROOT}/backups}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
 
 # Keep the pip download cache between deploys; every release directory is new,
 # so without this every deploy re-downloads the same wheels.
@@ -102,6 +104,40 @@ set +a
 
 if [[ -z "${DATABASE_URL:-}" || "${DATABASE_URL}" != postgresql+psycopg://* ]]; then
     echo "DATABASE_URL 未配置或不是 postgresql+psycopg:// 连接串" >&2
+    exit 1
+fi
+
+# 迁移是单向的：回滚只把代码切回上一个版本，数据库结构不会自动退回。
+# 所以每次迁移前先留一份逻辑备份，失败时至少还有数据可恢复。
+backup_database() {
+    if ! command -v pg_dump >/dev/null 2>&1; then
+        echo "警告: 未找到 pg_dump，跳过迁移前备份" >&2
+        return 0
+    fi
+
+    mkdir -p "${BACKUP_DIR}"
+    local dump_file="${BACKUP_DIR}/pre-${DEPLOY_SHA:0:12}-$(date -u +%Y%m%dT%H%M%SZ).dump"
+    local pg_url="${DATABASE_URL/postgresql+psycopg/postgresql}"
+    echo "备份数据库: ${dump_file}"
+    if ! pg_dump --format=custom --no-owner --file="${dump_file}" "${pg_url}"; then
+        echo "数据库备份失败，中止部署" >&2
+        return 1
+    fi
+
+    local index=0 stale
+    while IFS= read -r stale; do
+        if [[ -z "${stale}" ]]; then
+            continue
+        fi
+        index=$((index + 1))
+        if (( index > KEEP_BACKUPS )); then
+            echo "清理旧备份: ${stale}"
+            rm -f -- "${stale}"
+        fi
+    done < <(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'pre-*.dump' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+}
+
+if ! backup_database; then
     exit 1
 fi
 
