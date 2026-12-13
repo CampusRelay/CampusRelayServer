@@ -1,7 +1,6 @@
 from sqlalchemy.orm import configure_mappers
 
 from app.database import Base
-from app import models
 
 
 EXPECTED_TABLES = {

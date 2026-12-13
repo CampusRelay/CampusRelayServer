@@ -1,5 +1,5 @@
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -94,9 +94,13 @@ def create_classroom_request(
         user, school = get_school_context(current, db)
 
         # 锁定学校行，使同一学校的每日额度计算串行执行。
-        school = db.scalar(
-            select(School).where(School.id == school.id).with_for_update()
+        school_id = school.id
+        locked_school = db.scalar(
+            select(School).where(School.id == school_id).with_for_update()
         )
+        if locked_school is None:
+            raise HTTPException(status_code=404, detail="学校不存在")
+        school = locked_school
 
         duplicate_class = db.scalar(
             select(Classroom).where(

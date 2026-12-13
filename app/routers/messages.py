@@ -206,6 +206,8 @@ def pull_device_messages(
         delivery.attempts += 1
         delivery.delivered_at = now
         message = db.get(Message, delivery.message_id)
+        if message is None:
+            continue
         result.append({
             "delivery_id": delivery.id,
             "message_id": message.id,

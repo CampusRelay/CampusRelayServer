@@ -1,0 +1,5 @@
+# Static-analysis tooling for the "Static checks" job. Pinned so a new tool
+# release cannot turn the gate red without a code change.
+ruff==0.17.7
+mypy==2.4.1
+uv==0.13.15

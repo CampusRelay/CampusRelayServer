@@ -172,10 +172,17 @@ def register_teacher(
                 detail="该账号已有待审核申请",
             )
 
+        if school is None:
+            raise HTTPException(
+                status_code=401,
+                detail="学校名称或注册码不正确",
+            )
+
         # 同一学校的注册申请串行计算每日额度，防止并发突破上限。
+        locked_school_id = school.id
         school = db.scalar(
             select(School)
-            .where(School.id == school.id)
+            .where(School.id == locked_school_id)
             .with_for_update()
         )
 
