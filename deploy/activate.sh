@@ -18,6 +18,19 @@ HEALTH_DELAY="${HEALTH_DELAY:-2}"
 # so without this every deploy re-downloads the same wheels.
 export PIP_CACHE_DIR
 
+# Prefer a nearby PyPI mirror: this host reaches pypi.org at roughly 60 kB/s,
+# which dominates a cold dependency install. Fall back to the default index
+# when the mirror is unreachable so a network change cannot break deploys.
+PIP_MIRROR="${PIP_MIRROR:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+if [[ -n "${PIP_INDEX_URL:-}" ]]; then
+    echo "pip 源: ${PIP_INDEX_URL}（外部指定）"
+elif curl -fsS --max-time 5 -o /dev/null "${PIP_MIRROR}/pip/" 2>/dev/null; then
+    export PIP_INDEX_URL="${PIP_MIRROR}"
+    echo "pip 源: ${PIP_INDEX_URL}"
+else
+    echo "pip 源: 默认 PyPI（镜像不可达）"
+fi
+
 DEPLOY_SHA="${1:-}"
 if [[ ! "${DEPLOY_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
     echo "用法: $0 <40位Git提交SHA>" >&2
