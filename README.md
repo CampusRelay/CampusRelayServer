@@ -7,7 +7,11 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - FastAPI 应用入口：`app.main:app`
 - 健康检查：`GET /health`
 - 数据库健康检查：`GET /health/database`
-- 学校管理 API：`/schools`（具体请求/响应以 OpenAPI 文档为准）
+- 账号登录、会话、多校切换：`/auth/*`；平台管理员可进入任一启用学校的学校工作台
+- 学校管理 API：`/api/schools`（具体请求/响应以 OpenAPI 文档为准）
+- 教师自助注册、学校注册码、教师审核与班级创建审核
+- 班级、成员、入班申请、设备绑定和消息投递 API
+- 平台账号管理：`/platform/users`，学校成员列表：`/school/members`
 - 数据库结构由 Alembic 迁移管理
 - GitHub Actions 使用 PostgreSQL 16 执行自动化测试
 

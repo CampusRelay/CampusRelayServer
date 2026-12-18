@@ -155,6 +155,11 @@ def test_device_can_be_unbound_and_rebound(client, db_session, school_data):
     unbound = client.post(f"/school/devices/{device_id}/unbind")
     assert unbound.status_code == 200, unbound.text
 
+    listing_after_unbind = client.get("/school/devices")
+    assert listing_after_unbind.status_code == 200
+    assert listing_after_unbind.json()["total"] == 1
+    assert listing_after_unbind.json()["devices"][0]["classroom_id"] is None
+
     db_session.expire_all()
     history = db_session.scalars(
         select(DeviceBinding).where(DeviceBinding.device_id == device_id)

@@ -7,7 +7,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_session, require_platform_admin
+from app.auth.dependencies import (
+    get_current_session,
+    is_active_platform_admin,
+    require_platform_admin,
+)
 from app.database import get_db
 from app.models import (
     Classroom,
@@ -45,6 +49,13 @@ def get_school_context(current, db):
     if school_id is None:
         raise HTTPException(status_code=403, detail="请先选择学校")
 
+    school = db.get(School, school_id)
+    if school is None or school.status != "active":
+        raise HTTPException(status_code=403, detail="当前学校不可用")
+
+    if is_active_platform_admin(db, user.id):
+        return user, school
+
     membership = db.scalar(
         select(SchoolMembership).where(
             SchoolMembership.user_id == user.id,
@@ -54,10 +65,6 @@ def get_school_context(current, db):
     )
     if membership is None or membership.role not in ("owner", "admin", "teacher"):
         raise HTTPException(status_code=403, detail="无权在当前学校创建班级")
-
-    school = db.get(School, school_id)
-    if school is None or school.status != "active":
-        raise HTTPException(status_code=403, detail="当前学校不可用")
 
     return user, school
 
@@ -311,6 +318,9 @@ def reject_classroom_creation_request(
 def get_school_admin_context(current, db):
     user, school = get_school_context(current, db)
 
+    if is_active_platform_admin(db, user.id):
+        return user, school
+
     membership = db.scalar(
         select(SchoolMembership).where(
             SchoolMembership.user_id == user.id,
@@ -331,11 +341,29 @@ def list_school_classrooms(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    _, school = get_school_context(current, db)
+    user, school = get_school_context(current, db)
 
     query = select(Classroom).where(Classroom.school_id == school.id)
     if not include_inactive:
         query = query.where(Classroom.status == "active")
+
+    if not is_active_platform_admin(db, user.id):
+        membership = db.scalar(
+            select(SchoolMembership).where(
+                SchoolMembership.user_id == user.id,
+                SchoolMembership.school_id == school.id,
+                SchoolMembership.status == "active",
+            )
+        )
+        if membership is not None and membership.role == "teacher":
+            query = query.join(
+                ClassroomMembership,
+                ClassroomMembership.classroom_id == Classroom.id,
+            ).where(
+                ClassroomMembership.user_id == user.id,
+                ClassroomMembership.role == "teacher",
+                ClassroomMembership.status == "active",
+            )
 
     rows = db.scalars(
         query.order_by(Classroom.created_at.desc(), Classroom.id.desc())

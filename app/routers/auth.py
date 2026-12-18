@@ -5,14 +5,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import SESSION_COOKIE_NAME, get_current_session
+from app.auth.dependencies import (
+    SESSION_COOKIE_NAME,
+    get_current_session,
+    is_active_platform_admin,
+)
 from app.auth.security import (
     create_session_token,
     hash_session_token,
     verify_password,
 )
 from app.database import get_db
-from app.models import PlatformAdmin, School, SchoolMembership, User, UserSession
+from app.models import School, SchoolMembership, User, UserSession
 from app.schemas.auth import LoginRequest, SelectSchoolRequest
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -62,12 +66,7 @@ def login(
             detail="Invalid username or password",
         )
 
-    is_platform_admin = db.scalar(
-        select(PlatformAdmin.user_id).where(
-            PlatformAdmin.user_id == user.id,
-            PlatformAdmin.is_active.is_(True),
-        )
-    ) is not None
+    is_platform_admin = is_active_platform_admin(db, user.id)
 
     schools = _active_schools(db, user.id)
     if not is_platform_admin and not schools:
@@ -110,6 +109,7 @@ def login(
             "username": user.username,
             "display_name": user.display_name,
         },
+        "is_platform_admin": is_platform_admin,
         "expires_at": expires_at,
     }
 
@@ -122,6 +122,7 @@ def get_me(
     user = current["user"]
     session = current["session"]
     schools = _active_schools(db, user.id)
+    is_platform_admin = is_active_platform_admin(db, user.id)
 
     active_school = next(
         (
@@ -130,6 +131,20 @@ def get_me(
         ),
         None,
     )
+    # 平台管理员可以进入任意启用学校的学校视图，不要求学校成员关系。
+    if active_school is None and is_platform_admin and session.active_school_id is not None:
+        school = db.scalar(
+            select(School).where(
+                School.id == session.active_school_id,
+                School.status == "active",
+            )
+        )
+        if school is not None:
+            active_school = {
+                "school_id": school.id,
+                "school_name": school.name,
+                "role": "platform_admin",
+            }
 
     return {
         "status": "ok",
@@ -140,6 +155,7 @@ def get_me(
         },
         "schools": schools,
         "active_school": active_school,
+        "is_platform_admin": is_platform_admin,
         "session": {"expires_at": session.expires_at},
     }
 
@@ -165,6 +181,24 @@ def select_school(
     ).first()
 
     if row is None:
+        if is_active_platform_admin(db, user.id):
+            school = db.scalar(
+                select(School).where(
+                    School.id == payload.school_id,
+                    School.status == "active",
+                )
+            )
+            if school is not None:
+                session.active_school_id = school.id
+                db.commit()
+                return {
+                    "status": "ok",
+                    "active_school": {
+                        "school_id": school.id,
+                        "school_name": school.name,
+                        "role": "platform_admin",
+                    },
+                }
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No active membership in this school",

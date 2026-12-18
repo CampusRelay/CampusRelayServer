@@ -1,0 +1,55 @@
+name: CampusRelay Website
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install Cloudflare SSH client
+        run: |
+          curl -L --fail --silent --show-error --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cat > ~/.ssh/config <<'EOF'
+          Host ssh.orlyn.top
+            User user
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            ProxyCommand cloudflared access ssh --hostname %h 2>/dev/null
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Read-only server inspection
+        run: |
+          ssh -o ConnectTimeout=30 ssh.orlyn.top 'bash -s' <<'REMOTE'
+          set -u
+          echo '=== identity ==='
+          id
+          echo '=== nginx files ==='
+          ls -l /etc/nginx/sites-enabled /etc/nginx/conf.d 2>&1 | head -60
+          echo '=== nginx relevant directives ==='
+          grep -R -n -E 'server_name|listen |location |root |alias |try_files|proxy_pass' /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/nginx.conf 2>&1 | head -260
+          echo '=== web directories ==='
+          ls -ld /var/www /var/www/* /opt/campus-relay /opt/campus-relay/* /home/user 2>&1 | head -100
+          find /var/www /srv /opt/campus-relay /home/user -maxdepth 4 -name index.html -printf '%p owner=%u:%g mode=%m\n' 2>/dev/null | head -40
+          echo '=== deploy sudo permissions ==='
+          sudo -n -l 2>&1 | head -30
+          echo '=== writable checks ==='
+          for p in /var/www /var/www/filehub /var/www/html /var/www/cr.orlyn.top /opt/campus-relay /opt/campus-relay/incoming; do if [ -e "$p" ]; then test -w "$p" && echo "writable $p" || echo "not-writable $p"; fi; done
+          REMOTE

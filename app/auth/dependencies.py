@@ -11,6 +11,15 @@ from app.models import PlatformAdmin, User, UserSession
 SESSION_COOKIE_NAME = "campusrelay_session"
 
 
+def is_active_platform_admin(db: Session, user_id: int) -> bool:
+    return db.scalar(
+        select(PlatformAdmin.user_id).where(
+            PlatformAdmin.user_id == user_id,
+            PlatformAdmin.is_active.is_(True),
+        )
+    ) is not None
+
+
 def get_current_session(
     request: Request,
     db: Session = Depends(get_db),
@@ -53,13 +62,7 @@ def require_platform_admin(
     current: dict = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    admin = db.scalar(
-        select(PlatformAdmin).where(
-            PlatformAdmin.user_id == current["user"].id,
-            PlatformAdmin.is_active.is_(True),
-        )
-    )
-    if admin is None:
+    if not is_active_platform_admin(db, current["user"].id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Platform administrator permission required",

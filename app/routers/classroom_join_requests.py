@@ -1,4 +1,4 @@
-﻿import secrets
+import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_session
+from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
     Classroom,
@@ -46,6 +46,9 @@ def get_classroom_manager(current, db, classroom_id):
     ))
     if classroom is None:
         raise HTTPException(status_code=404, detail="Classroom not found")
+
+    if is_active_platform_admin(db, current["user"].id):
+        return classroom
 
     membership = db.scalar(select(SchoolMembership).where(
         SchoolMembership.user_id == current["user"].id,

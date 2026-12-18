@@ -1,11 +1,11 @@
-﻿from datetime import datetime, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_session
+from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
     Classroom, ClassroomMembership, SchoolMembership, User,
@@ -37,6 +37,9 @@ def get_manager(current, db, classroom_id):
     if classroom is None:
         raise HTTPException(status_code=404, detail="Classroom not found")
 
+    if is_active_platform_admin(db, current["user"].id):
+        return classroom, None
+
     membership = db.scalar(select(SchoolMembership).where(
         SchoolMembership.user_id == current["user"].id,
         SchoolMembership.school_id == school_id,
@@ -59,7 +62,9 @@ def get_manager(current, db, classroom_id):
     return classroom, membership
 
 
-def require_admin(membership):
+def require_admin(current, db, membership):
+    if is_active_platform_admin(db, current["user"].id):
+        return
     if membership.role not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Administrator permission required")
 
@@ -104,7 +109,7 @@ def add_member(
     db: Session = Depends(get_db),
 ):
     classroom, manager = get_manager(current, db, classroom_id)
-    require_admin(manager)
+    require_admin(current, db, manager)
 
     school_member = db.scalar(select(SchoolMembership).where(
         SchoolMembership.user_id == data.user_id,
@@ -163,7 +168,7 @@ def update_member(
     db: Session = Depends(get_db),
 ):
     _, manager = get_manager(current, db, classroom_id)
-    require_admin(manager)
+    require_admin(current, db, manager)
 
     member = db.scalar(select(ClassroomMembership).where(
         ClassroomMembership.classroom_id == classroom_id,
@@ -197,7 +202,7 @@ def remove_member(
     db: Session = Depends(get_db),
 ):
     _, manager = get_manager(current, db, classroom_id)
-    require_admin(manager)
+    require_admin(current, db, manager)
 
     member = db.scalar(select(ClassroomMembership).where(
         ClassroomMembership.classroom_id == classroom_id,

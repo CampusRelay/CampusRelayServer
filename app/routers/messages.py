@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_session
+from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
     Message, MessageDelivery, Device, DeviceBinding, Classroom,
@@ -31,6 +31,9 @@ def get_classroom_access(current, db, classroom_id):
     )
     if classroom is None:
         raise HTTPException(status_code=404, detail="班级不存在")
+
+    if is_active_platform_admin(db, user.id):
+        return classroom
 
     membership = db.scalar(
         select(SchoolMembership).where(

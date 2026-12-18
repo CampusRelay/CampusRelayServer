@@ -5,9 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_session
+from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
-from app.models import Device, DeviceBinding, Classroom, SchoolMembership
+from app.models import Device, DeviceBinding, Classroom, School, SchoolMembership
 from app.schemas.devices import DeviceCreate, DeviceBind
 
 router = APIRouter(tags=["School Devices"])
@@ -19,6 +19,15 @@ def get_school_admin(current, db):
 
     if school_id is None:
         raise HTTPException(status_code=403, detail="请先选择学校")
+
+    school = db.scalar(
+        select(School.id).where(School.id == school_id, School.status == "active")
+    )
+    if school is None:
+        raise HTTPException(status_code=403, detail="当前学校不可用")
+
+    if is_active_platform_admin(db, user.id):
+        return user, school_id
 
     membership = db.scalar(
         select(SchoolMembership).where(
@@ -71,24 +80,51 @@ def list_devices(
         .order_by(Device.created_at.desc())
     ).all()
 
-    return {
-        "status": "ok",
-        "total": len(rows),
-        "devices": [
-            {
-                "id": device.id,
-                "serial_number": device.serial_number,
-                "name": device.name,
-                "device_type": device.device_type,
-                "status": device.status,
-                "classroom_id": classroom.id,
-                "classroom_name": classroom.name,
-                "bound_at": binding.bound_at,
-                "last_seen_at": device.last_seen_at,
-            }
-            for device, binding, classroom in rows
-        ],
-    }
+    bound_devices = [
+        {
+            "id": device.id,
+            "serial_number": device.serial_number,
+            "name": device.name,
+            "device_type": device.device_type,
+            "status": device.status,
+            "classroom_id": classroom.id,
+            "classroom_name": classroom.name,
+            "bound_at": binding.bound_at,
+            "last_seen_at": device.last_seen_at,
+        }
+        for device, binding, classroom in rows
+    ]
+
+    # 解绑后的设备仍属于曾有绑定记录的学校，保留在列表中以便重新绑定。
+    school_device_ids = (
+        select(DeviceBinding.device_id)
+        .join(Classroom, Classroom.id == DeviceBinding.classroom_id)
+        .where(Classroom.school_id == school_id)
+    )
+    unbound_devices = db.scalars(
+        select(Device)
+        .where(
+            Device.id.in_(school_device_ids),
+            ~Device.bindings.any(DeviceBinding.unbound_at.is_(None)),
+        )
+        .order_by(Device.created_at.desc())
+    ).all()
+    devices = bound_devices + [
+        {
+            "id": device.id,
+            "serial_number": device.serial_number,
+            "name": device.name,
+            "device_type": device.device_type,
+            "status": device.status,
+            "classroom_id": None,
+            "classroom_name": None,
+            "bound_at": None,
+            "last_seen_at": device.last_seen_at,
+        }
+        for device in unbound_devices
+    ]
+
+    return {"status": "ok", "total": len(devices), "devices": devices}
 
 
 @router.post("/school/devices", status_code=201)

@@ -4,6 +4,7 @@ from app.routers import messages
 from app.routers import devices
 from app.routers import classroom_requests
 from app.routers import teacher_registration
+from app.routers import platform_users, school_members
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -54,3 +55,5 @@ app.include_router(device_websocket.router)
 
 app.include_router(classroom_members.router)
 app.include_router(classroom_join_requests.router)
+app.include_router(platform_users.router)
+app.include_router(school_members.router)
