@@ -18,3 +18,24 @@ class DeviceCreate(BaseModel):
 
 class DeviceBind(BaseModel):
     classroom_id: int = Field(gt=0)
+
+class DeviceClassConfigUpdate(BaseModel):
+    school: str = Field(min_length=1, max_length=150)
+    school_address: str | None = Field(default=None, max_length=100)
+    class_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("school", "class_name")
+    @classmethod
+    def clean_text(cls, value):
+        value = value.strip()
+        if not value or any(ord(char) < 32 for char in value):
+            raise ValueError("字段内容无效")
+        return value
+
+    @field_validator("school_address")
+    @classmethod
+    def clean_address(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
