@@ -15,6 +15,7 @@ from app.models import (
     RegistrationRateLimit,
     School,
     SchoolMembership,
+    SchoolRegistrationRequest,
     TeacherRegistrationRequest,
     User,
 )
@@ -152,6 +153,18 @@ def register_teacher(
             raise HTTPException(
                 status_code=409,
                 detail="该账号已有待审核申请",
+            )
+
+        school_pending = db.scalar(
+            select(SchoolRegistrationRequest.request_id).where(
+                func.lower(SchoolRegistrationRequest.username) == data.username,
+                SchoolRegistrationRequest.status == "pending",
+            )
+        )
+        if school_pending:
+            raise HTTPException(
+                status_code=409,
+                detail="该账号已有待审核的注册申请",
             )
 
         # 同一学校的注册申请串行计算每日额度，防止并发突破上限。

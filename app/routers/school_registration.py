@@ -13,6 +13,7 @@ from app.models import (
     School,
     SchoolMembership,
     SchoolRegistrationRequest,
+    TeacherRegistrationRequest,
     User,
 )
 from app.schemas.school_registration import (
@@ -84,6 +85,15 @@ def register_school(
         )
         if pending is not None:
             raise HTTPException(status_code=409, detail="该账号已有待审核的学校注册申请")
+
+        teacher_pending = db.scalar(
+            select(TeacherRegistrationRequest.request_id).where(
+                func.lower(TeacherRegistrationRequest.username) == data.username,
+                TeacherRegistrationRequest.status == "pending",
+            )
+        )
+        if teacher_pending is not None:
+            raise HTTPException(status_code=409, detail="该账号已有待审核的注册申请")
 
         row = SchoolRegistrationRequest(
             request_id="srq_" + secrets.token_urlsafe(24),
