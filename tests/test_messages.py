@@ -1,4 +1,4 @@
-﻿from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth.security import hash_password
@@ -244,5 +244,40 @@ def test_message_only_targets_currently_bound_devices(db_session):
         ).all()
         assert deliveries == []
 
+    finally:
+        app.dependency_overrides.clear()
+
+def test_teacher_can_message_any_class_in_school(db_session):
+    app.dependency_overrides.clear()
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app, base_url="https://testserver")
+    try:
+        teacher = User(
+            username="shared_class_teacher",
+            password_hash=hash_password("MessagePassword123!"),
+            display_name="共享班级教师",
+            status="active",
+        )
+        db_session.add(teacher)
+        db_session.flush()
+        school = School(name="共享班级测试学校", code="SHARED_CLASS_SCHOOL", status="active")
+        db_session.add(school)
+        db_session.flush()
+        db_session.add(SchoolMembership(user_id=teacher.id, school_id=school.id, role="teacher", status="active"))
+        own = Classroom(school_id=school.id, name="任教班级", code="OWN_SHARED_CLASS", status="active")
+        other = Classroom(school_id=school.id, name="其他班级", code="OTHER_SHARED_CLASS", status="active")
+        db_session.add_all([own, other])
+        db_session.commit()
+        login = client.post("/auth/login", json={"username": "shared_class_teacher", "password": "MessagePassword123!"})
+        assert login.status_code == 200, login.text
+        sent = client.post(f"/school/classrooms/{other.id}/messages", json={"content": "同校共享班级测试"})
+        assert sent.status_code == 201, sent.text
+        listed = client.get(f"/school/classrooms/{other.id}/messages")
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["total"] == 1
     finally:
         app.dependency_overrides.clear()

@@ -8,7 +8,7 @@ from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
     Message, MessageDelivery, Device, DeviceBinding, Classroom,
-    SchoolMembership, ClassroomMembership,
+    SchoolMembership,
 )
 from app.schemas.messages import MessageCreate
 from app.websocket.manager import notify_device
@@ -45,18 +45,6 @@ def get_classroom_access(current, db, classroom_id):
     )
     if membership is None:
         raise HTTPException(status_code=403, detail="无权访问该班级")
-
-    if membership.role == "teacher":
-        classroom_membership = db.scalar(
-            select(ClassroomMembership).where(
-                ClassroomMembership.classroom_id == classroom_id,
-                ClassroomMembership.user_id == user.id,
-                ClassroomMembership.role == "teacher",
-                ClassroomMembership.status == "active",
-            )
-        )
-        if classroom_membership is None:
-            raise HTTPException(status_code=403, detail="无权管理该班级")
 
     return classroom
 

@@ -348,7 +348,7 @@ def test_invalid_classroom_name_is_rejected(client, db_session):
     assert response.status_code == 422
 
 
-def test_teacher_lists_only_assigned_classrooms(client, db_session):
+def test_teacher_lists_all_school_classrooms(client, db_session):
     teacher, school = create_teacher(db_session)
     create_teacher(db_session, username="other_class_teacher")
     own = Classroom(
@@ -370,4 +370,4 @@ def test_teacher_lists_only_assigned_classrooms(client, db_session):
     response = client.get("/school/classrooms")
 
     assert response.status_code == 200, response.text
-    assert [item["name"] for item in response.json()["classrooms"]] == ["我任教的班级"]
+    assert {item["name"] for item in response.json()["classrooms"]} == {"我任教的班级", "其他教师班级"}

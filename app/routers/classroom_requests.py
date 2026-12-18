@@ -341,29 +341,11 @@ def list_school_classrooms(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    user, school = get_school_context(current, db)
+    _user, school = get_school_context(current, db)
 
     query = select(Classroom).where(Classroom.school_id == school.id)
     if not include_inactive:
         query = query.where(Classroom.status == "active")
-
-    if not is_active_platform_admin(db, user.id):
-        membership = db.scalar(
-            select(SchoolMembership).where(
-                SchoolMembership.user_id == user.id,
-                SchoolMembership.school_id == school.id,
-                SchoolMembership.status == "active",
-            )
-        )
-        if membership is not None and membership.role == "teacher":
-            query = query.join(
-                ClassroomMembership,
-                ClassroomMembership.classroom_id == Classroom.id,
-            ).where(
-                ClassroomMembership.user_id == user.id,
-                ClassroomMembership.role == "teacher",
-                ClassroomMembership.status == "active",
-            )
 
     rows = db.scalars(
         query.order_by(Classroom.created_at.desc(), Classroom.id.desc())
