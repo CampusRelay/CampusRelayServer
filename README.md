@@ -122,8 +122,14 @@ uv pip compile requirements.txt --python-version 3.14 --python-platform x86_64-m
 | Uvicorn 监听 | `127.0.0.1:8101` |
 | 健康检查 | `http://127.0.0.1:8101/health` |
 | 公网入口 | `https://cr.orlyn.top`（CI 部署后会额外验证一次） |
+| Web 发布目录 | `/opt/campus-relay/frontend/releases/<web-sha>`（保留最近数个版本） |
+| Web 当前版本 | `/opt/campus-relay/frontend/dist`（原子切换的软链接） |
+| Web 手动发布 | GitHub Actions 的 `Deploy Website` 工作流 |
 
 部署通过 GitHub Actions、`cloudflared access ssh` 和 `rsync` 传输文件。SSH 主机沿用 `ssh.orlyn.top`，不会要求 Cloudflare Service Token。
+
+Web 管理端与后端分开发布：在 Actions 中手动运行 `Deploy Website`，工作流会拉取 CampusRelayWeb 最新 `main`、构建并打包，再执行 `deploy/activate-web.sh`
+把产物发布到带提交号的新目录，验证 Nginx 本机和公网入口后切换 `/opt/campus-relay/frontend/dist`；任何一步失败都会自动恢复上一个版本。无需改动 Nginx 或 Cloudflare 配置。
 
 ### 首次服务器准备
 
