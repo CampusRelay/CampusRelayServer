@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Device, DeviceBinding
+from app.models import Device
 from app.websocket.manager import connect, disconnect
 
 router = APIRouter(tags=["Device WebSocket"])
@@ -29,16 +29,6 @@ async def device_websocket(
 
     if device is None:
         await websocket.close(code=1008, reason="Device authentication failed")
-        return
-
-    binding = db.scalar(
-        select(DeviceBinding).where(
-            DeviceBinding.device_id == device_id,
-            DeviceBinding.unbound_at.is_(None),
-        )
-    )
-    if binding is None:
-        await websocket.close(code=1008, reason="Device is not bound")
         return
 
     await websocket.accept()
