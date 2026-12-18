@@ -9,6 +9,7 @@ from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import Device, DeviceBinding, Classroom, School, SchoolMembership
 from app.schemas.devices import DeviceCreate, DeviceBind
+from app.websocket.manager import is_device_online
 
 router = APIRouter(tags=["School Devices"])
 
@@ -87,6 +88,7 @@ def list_devices(
             "name": device.name,
             "device_type": device.device_type,
             "status": device.status,
+            "online": is_device_online(device.id),
             "classroom_id": classroom.id,
             "classroom_name": classroom.name,
             "bound_at": binding.bound_at,
@@ -116,6 +118,7 @@ def list_devices(
             "name": device.name,
             "device_type": device.device_type,
             "status": device.status,
+            "online": is_device_online(device.id),
             "classroom_id": None,
             "classroom_name": None,
             "bound_at": None,

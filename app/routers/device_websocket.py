@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -42,6 +43,8 @@ async def device_websocket(
 
     await websocket.accept()
     connect(device_id, websocket, asyncio.get_running_loop())
+    device.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
 
     try:
         await websocket.send_json({
@@ -50,9 +53,18 @@ async def device_websocket(
         })
 
         while True:
-            # 客户端可发送 ping 保持连接；消息内容由客户端自行处理
-            await websocket.receive_text()
+            message = await websocket.receive_text()
+            if message.strip().lower() == "ping":
+                device.last_seen_at = datetime.now(timezone.utc)
+                db.commit()
+                await websocket.send_json({
+                    "type": "pong",
+                    "device_id": device_id,
+                    "server_time": device.last_seen_at.isoformat(),
+                })
     except WebSocketDisconnect:
         pass
     finally:
         disconnect(device_id, websocket)
+        device.last_seen_at = datetime.now(timezone.utc)
+        db.commit()

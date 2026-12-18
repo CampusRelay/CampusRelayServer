@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from unittest.mock import AsyncMock
 
 from app.websocket import manager as websocket_manager
@@ -19,9 +19,11 @@ def test_websocket_connect_and_disconnect():
 
         assert device_id in websocket_manager._connections
         assert websocket in websocket_manager._connections[device_id]
+        assert websocket_manager.is_device_online(device_id) is True
 
         websocket_manager.disconnect(device_id, websocket)
         assert device_id not in websocket_manager._connections
+        assert websocket_manager.is_device_online(device_id) is False
 
     asyncio.run(run())
 

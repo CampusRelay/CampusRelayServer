@@ -12,6 +12,7 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - 教师自助注册仅凭学校注册码；学校注册申请必须由服务器管理员人工审核
 - 三级管理员：最高管理员、服务器管理员、学校管理员；最高管理员专属的服务器管理员管理接口
 - 班级、成员、入班申请、设备绑定和消息投递 API
+- 设备在线状态初版：WebSocket 连接状态、`last_seen_at` 与 `ping`/`pong` 心跳（设备列表返回 `online`）
 - 平台账号管理：`/platform/users`，学校成员列表：`/school/members`
 - 数据库结构由 Alembic 迁移管理
 - GitHub Actions 使用 PostgreSQL 16 执行自动化测试

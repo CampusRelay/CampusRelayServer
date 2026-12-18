@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 from collections import defaultdict
 
 from fastapi import WebSocket
@@ -51,6 +51,10 @@ def notify_device(device_id: int, data: dict):
         )
     except RuntimeError:
         pass
+
+
+def is_device_online(device_id: int) -> bool:
+    return bool(_connections.get(device_id))
 
 
 def connected_device_count() -> int:
