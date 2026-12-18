@@ -20,7 +20,7 @@ class DeviceBind(BaseModel):
     classroom_id: int = Field(gt=0)
 
 class DeviceClassConfigUpdate(BaseModel):
-    school_id: int = Field(gt=0)
+    setup_token: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=150)
     class_name: str = Field(min_length=1, max_length=100)
 

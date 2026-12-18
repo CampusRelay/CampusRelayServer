@@ -30,7 +30,8 @@ def test_device_auto_provision_and_public_school_list(db_session):
         assert listed.status_code == 200
         schools = listed.json()["schools"]
         assert {item["address"] for item in schools} == {"东校区", "西校区"}
-        assert all("code" not in item and item["id"] > 0 for item in schools)
+        assert all(set(item) == {"setup_token", "name", "address"} for item in schools)
+        assert all(len(item["setup_token"]) == 32 and item["setup_token"].isdigit() is False for item in schools)
 
         first = client.post("/devices/provision")
         second = client.post("/devices/provision")
@@ -58,10 +59,13 @@ def test_device_configuration_uses_school_password_and_rebinds(db_session):
         url = f"/devices/{device_id}/configuration?serial_number={serial}"
         initial = client.get(url)
         assert initial.status_code == 200 and initial.json()["configured"] is False
+        public_schools = client.get("/devices/schools").json()["schools"]
+        token = next(item["setup_token"] for item in public_schools if item["name"] == "配置测试学校")
+        assert token != str(school.id)
 
-        wrong = client.put(url, json={"school_id": school.id, "password": "wrong", "class_name": "一年级"})
+        wrong = client.put(url, json={"setup_token": token, "password": "wrong", "class_name": "一年级"})
         assert wrong.status_code == 401 and wrong.json()["detail"] == "学校密码不正确"
-        saved = client.put(url, json={"school_id": school.id, "password": str(school.id), "class_name": "一年级"})
+        saved = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "一年级"})
         assert saved.status_code == 200, saved.text
         class_id = saved.json()["classroom_id"]
         assert saved.json()["school_name"] == "配置测试学校"
@@ -71,11 +75,13 @@ def test_device_configuration_uses_school_password_and_rebinds(db_session):
         bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()
         assert [item.classroom_id for item in bindings if item.unbound_at is None] == [class_id]
 
-        again = client.put(url, json={"school_id": school.id, "password": str(school.id), "class_name": "一年级"})
+        again = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "一年级"})
         assert again.status_code == 200 and again.json()["classroom_id"] == class_id
         assert db_session.scalar(select(func.count()).select_from(Classroom).where(Classroom.school_id == school.id, Classroom.name == "一年级")) == 1
 
-        changed = client.put(url, json={"school_id": school.id, "password": school.code, "class_name": "二年级"})
+        code_as_password = client.put(url, json={"setup_token": token, "password": school.code, "class_name": "一年级"})
+        assert code_as_password.status_code == 401
+        changed = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "二年级"})
         assert changed.status_code == 200 and changed.json()["classroom_id"] != class_id
         db_session.expire_all()
         bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()

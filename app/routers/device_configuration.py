@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import os
 import secrets
 from datetime import datetime, timezone
 
@@ -11,6 +14,13 @@ from app.models import Classroom, Device, DeviceBinding, School
 from app.schemas.devices import DeviceClassConfigUpdate
 
 router = APIRouter(tags=["Device Configuration"])
+
+
+def _setup_token(school_id: int) -> str:
+    secret = os.getenv("JOIN_CODE_PEPPER")
+    if not secret:
+        raise RuntimeError("JOIN_CODE_PEPPER 未配置")
+    return hmac.new(secret.encode(), f"school-setup:{school_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def _authenticate_device(device_id: int, serial_number: str, db: Session) -> Device:
@@ -37,9 +47,9 @@ def _configuration_response(device_id: int, db: Session) -> dict:
         )
     ).first()
     if row is None:
-        return {"device_id": device_id, "configured": False, "school_id": None, "school_name": None, "school_address": None, "classroom_id": None, "classroom_name": None, "bound_at": None}
+        return {"device_id": device_id, "configured": False, "school_id": None, "school_token": None, "school_name": None, "school_address": None, "classroom_id": None, "classroom_name": None, "bound_at": None}
     binding, classroom, school = row
-    return {"device_id": device_id, "configured": True, "school_id": school.id, "school_name": school.name, "school_address": school.address, "classroom_id": classroom.id, "classroom_name": classroom.name, "bound_at": binding.bound_at}
+    return {"device_id": device_id, "configured": True, "school_id": school.id, "school_token": _setup_token(school.id), "school_name": school.name, "school_address": school.address, "classroom_id": classroom.id, "classroom_name": classroom.name, "bound_at": binding.bound_at}
 
 
 @router.get("/devices/schools")
@@ -47,7 +57,7 @@ def list_device_setup_schools(db: Session = Depends(get_db)):
     schools = db.scalars(
         select(School).where(School.status == "active").order_by(School.id)
     ).all()
-    return {"schools": [{"id": school.id, "name": school.name, "address": school.address} for school in schools]}
+    return {"schools": [{"setup_token": _setup_token(school.id), "name": school.name, "address": school.address} for school in schools]}
 
 
 @router.post("/devices/provision", status_code=201)
@@ -85,13 +95,14 @@ def update_device_configuration(
     db: Session = Depends(get_db),
 ):
     device = _authenticate_device(device_id, serial_number, db)
-    school = db.scalar(
-        select(School).where(School.id == data.school_id, School.status == "active").with_for_update()
-    )
-    if school is None:
-        raise HTTPException(status_code=404, detail="学校不存在或已停用")
-    password_ok = data.password == str(school.id) or data.password.casefold() == school.code.casefold()
-    if not password_ok:
+    schools = db.scalars(
+        select(School).where(School.status == "active").with_for_update()
+    ).all()
+    matches = [school for school in schools if hmac.compare_digest(_setup_token(school.id), data.setup_token)]
+    if len(matches) != 1:
+        raise HTTPException(status_code=404, detail="学校选择已失效，请重新拉取学校列表")
+    school = matches[0]
+    if not hmac.compare_digest(data.password, str(school.id)):
         raise HTTPException(status_code=401, detail="学校密码不正确")
     classroom = db.scalar(
         select(Classroom).where(
