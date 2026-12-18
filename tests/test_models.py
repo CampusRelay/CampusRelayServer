@@ -18,7 +18,7 @@ EXPECTED_TABLES = {
     "platform_admins",
     "user_sessions",
 
-    "school_join_codes",
+    "school_registration_requests",
     "teacher_registration_requests",
     "registration_rate_limits",}
 

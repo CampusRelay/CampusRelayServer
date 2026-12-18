@@ -8,12 +8,10 @@ from app.main import app
 from app.models import (
     PlatformAdmin,
     School,
-    SchoolJoinCode,
     User,
     SchoolMembership,
     TeacherRegistrationRequest,
 )
-from app.services.registration import hash_join_code
 
 
 @pytest.fixture
@@ -37,21 +35,12 @@ def registration_school(db_session):
     db_session.add(school)
     db_session.flush()
 
-    db_session.add(
-        SchoolJoinCode(
-            school_id=school.id,
-            code_hash=hash_join_code("ABC234"),
-            is_active=True,
-        )
-    )
-    db_session.flush()
     return school
 
 
 def registration_payload(**overrides):
     data = {
-        "school_name": "教师注册测试学校",
-        "join_code": "ABC234",
+        "school_code": "TEACHERREGTEST",
         "username": "teacher_test_01",
         "display_name": "测试教师",
         "password": "TeacherPassword123!",
@@ -108,14 +97,14 @@ def test_teacher_registration_status_lookup(
     assert "password_hash" not in result
 
 
-def test_teacher_registration_rejects_invalid_join_code(
+def test_teacher_registration_rejects_invalid_school_code(
     client, db_session, registration_school
 ):
     response = client.post(
         "/auth/register",
         json=registration_payload(
             username="teacher_bad_code",
-            join_code="ZZZ999",
+            school_code="ZZZ999",
         ),
     )
     assert response.status_code in (400, 401, 403, 429)
@@ -128,7 +117,7 @@ def test_teacher_registration_rejects_unknown_school(
         "/auth/register",
         json=registration_payload(
             username="teacher_unknown_school",
-            school_name="不存在的学校",
+            school_code="NO-SUCH-CODE",
         ),
     )
     assert response.status_code in (400, 401, 404, 429)

@@ -20,6 +20,16 @@ def is_active_platform_admin(db: Session, user_id: int) -> bool:
     ) is not None
 
 
+def is_active_super_admin(db: Session, user_id: int) -> bool:
+    return db.scalar(
+        select(PlatformAdmin.user_id).where(
+            PlatformAdmin.user_id == user_id,
+            PlatformAdmin.is_active.is_(True),
+            PlatformAdmin.is_super_admin.is_(True),
+        )
+    ) is not None
+
+
 def get_current_session(
     request: Request,
     db: Session = Depends(get_db),
@@ -66,5 +76,17 @@ def require_platform_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Platform administrator permission required",
+        )
+    return current
+
+
+def require_super_admin(
+    current: dict = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not is_active_super_admin(db, current["user"].id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Highest administrator permission required",
         )
     return current

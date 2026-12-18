@@ -1,4 +1,4 @@
-﻿import getpass
+import getpass
 import re
 import sys
 
@@ -44,6 +44,13 @@ def create_admin() -> None:
             print("Username already exists. No changes were made.")
             return
 
+        has_super_admin = db.scalar(
+            select(PlatformAdmin.user_id).where(
+                PlatformAdmin.is_active.is_(True),
+                PlatformAdmin.is_super_admin.is_(True),
+            )
+        ) is not None
+
         user = User(
             username=username,
             password_hash=hash_password(password),
@@ -56,11 +63,13 @@ def create_admin() -> None:
         admin = PlatformAdmin(
             user_id=user.id,
             is_active=True,
+            is_super_admin=not has_super_admin,
         )
         db.add(admin)
         db.commit()
 
-        print(f"Platform administrator created successfully: {username}")
+        role_name = "highest administrator" if admin.is_super_admin else "server administrator"
+        print(f"{role_name} created successfully: {username}")
 
     except Exception:
         db.rollback()

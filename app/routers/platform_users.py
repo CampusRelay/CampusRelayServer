@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import require_platform_admin
+from app.auth.dependencies import is_active_super_admin, require_platform_admin
 from app.database import get_db
 from app.models import PlatformAdmin, School, SchoolMembership, User
 
@@ -32,11 +32,16 @@ def list_platform_users(
         )
     users = list(db.scalars(statement).all())
     ids = [user.id for user in users]
-    admin_ids = set(
-        db.scalars(
-            select(PlatformAdmin.user_id).where(PlatformAdmin.user_id.in_(ids))
-        ).all()
-    ) if ids else set()
+    admin_rows = db.execute(
+        select(PlatformAdmin.user_id, PlatformAdmin.is_super_admin).where(
+            PlatformAdmin.user_id.in_(ids),
+            PlatformAdmin.is_active.is_(True),
+        )
+    ).all() if ids else []
+    admin_ids = {user_id for user_id, _is_super in admin_rows}
+    super_admin_ids = {
+        user_id for user_id, is_super in admin_rows if is_super
+    }
     membership_rows = db.execute(
         select(SchoolMembership, School.name)
         .join(School, School.id == SchoolMembership.school_id)
@@ -61,6 +66,7 @@ def list_platform_users(
                 "display_name": user.display_name,
                 "status": user.status,
                 "is_platform_admin": user.id in admin_ids,
+                "is_super_admin": user.id in super_admin_ids,
                 "created_at": user.created_at,
                 "memberships": memberships.get(user.id, []),
             }
@@ -81,6 +87,19 @@ def update_platform_user_status(
         raise HTTPException(status_code=404, detail="账号不存在")
     if user.id == admin["user"].id:
         raise HTTPException(status_code=400, detail="不能停用当前登录的账号")
+    target_admin = db.scalar(
+        select(PlatformAdmin).where(
+            PlatformAdmin.user_id == user.id,
+            PlatformAdmin.is_active.is_(True),
+        )
+    )
+    if target_admin is not None:
+        if not is_active_super_admin(db, admin["user"].id):
+            raise HTTPException(
+                status_code=403, detail="只有最高管理员可以管理服务器管理员账号"
+            )
+        if target_admin.is_super_admin:
+            raise HTTPException(status_code=400, detail="不能停用最高管理员账号")
     user.status = data.status
     db.commit()
     return {
@@ -89,4 +108,3 @@ def update_platform_user_status(
         "user_status": user.status,
         "message": "账号已启用" if user.status == "active" else "账号已停用",
     }
-

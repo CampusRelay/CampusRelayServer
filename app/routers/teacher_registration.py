@@ -14,7 +14,6 @@ from app.database import get_db
 from app.models import (
     RegistrationRateLimit,
     School,
-    SchoolJoinCode,
     SchoolMembership,
     TeacherRegistrationRequest,
     User,
@@ -25,7 +24,6 @@ from app.schemas.teacher_registration import (
 )
 from app.services.registration import (
     hash_registration_ip,
-    verify_join_code,
 )
 
 router = APIRouter(tags=["Teacher Registration"])
@@ -114,33 +112,17 @@ def register_teacher(
 
         school = db.scalar(
             select(School).where(
-                func.lower(School.name) == data.school_name.lower(),
+                func.lower(School.code) == data.school_code.lower(),
                 School.status == "active",
             )
         )
 
-        join_code_valid = False
-
-        if school is not None:
-            code_record = db.scalar(
-                select(SchoolJoinCode).where(
-                    SchoolJoinCode.school_id == school.id,
-                    SchoolJoinCode.is_active.is_(True),
-                )
-            )
-
-            if code_record:
-                join_code_valid = verify_join_code(
-                    data.join_code,
-                    code_record.code_hash,
-                )
-
-        if not join_code_valid:
+        if school is None:
             record_failed_attempt(db, ip_hash, now)
             db.commit()
             raise HTTPException(
                 status_code=401,
-                detail="学校名称或注册码不正确",
+                detail="学校注册码不正确",
             )
 
         db.query(RegistrationRateLimit).filter(
@@ -172,12 +154,6 @@ def register_teacher(
                 detail="该账号已有待审核申请",
             )
 
-        if school is None:
-            raise HTTPException(
-                status_code=401,
-                detail="学校名称或注册码不正确",
-            )
-
         # 同一学校的注册申请串行计算每日额度，防止并发突破上限。
         locked_school_id = school.id
         school = db.scalar(
@@ -189,7 +165,7 @@ def register_teacher(
         if school is None or school.status != "active":
             raise HTTPException(
                 status_code=401,
-                detail="学校名称或注册码不正确",
+                detail="学校注册码不正确",
             )
 
         today = registration_date()

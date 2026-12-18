@@ -9,6 +9,7 @@ from app.auth.dependencies import (
     SESSION_COOKIE_NAME,
     get_current_session,
     is_active_platform_admin,
+    is_active_super_admin,
 )
 from app.auth.security import (
     create_session_token,
@@ -67,6 +68,7 @@ def login(
         )
 
     is_platform_admin = is_active_platform_admin(db, user.id)
+    is_super_admin = is_active_super_admin(db, user.id)
 
     schools = _active_schools(db, user.id)
     if not is_platform_admin and not schools:
@@ -110,6 +112,7 @@ def login(
             "display_name": user.display_name,
         },
         "is_platform_admin": is_platform_admin,
+        "is_super_admin": is_super_admin,
         "expires_at": expires_at,
     }
 
@@ -123,6 +126,7 @@ def get_me(
     session = current["session"]
     schools = _active_schools(db, user.id)
     is_platform_admin = is_active_platform_admin(db, user.id)
+    is_super_admin = is_active_super_admin(db, user.id)
 
     active_school = next(
         (
@@ -156,6 +160,7 @@ def get_me(
         "schools": schools,
         "active_school": active_school,
         "is_platform_admin": is_platform_admin,
+        "is_super_admin": is_super_admin,
         "session": {"expires_at": session.expires_at},
     }
 
