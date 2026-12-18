@@ -42,6 +42,31 @@ def _configuration_response(device_id: int, db: Session) -> dict:
     return {"device_id": device_id, "configured": True, "school_id": school.id, "school_name": school.name, "school_address": school.address, "classroom_id": classroom.id, "classroom_name": classroom.name, "bound_at": binding.bound_at}
 
 
+@router.get("/device-setup/schools")
+def list_device_setup_schools(db: Session = Depends(get_db)):
+    schools = db.scalars(
+        select(School).where(School.status == "active").order_by(School.id)
+    ).all()
+    return {"schools": [{"id": school.id, "name": school.name, "address": school.address} for school in schools]}
+
+
+@router.post("/devices/provision", status_code=201)
+def provision_device(db: Session = Depends(get_db)):
+    serial = ""
+    while not serial or db.scalar(select(Device.id).where(Device.serial_number == serial)) is not None:
+        serial = "AUTO-" + secrets.token_urlsafe(18)
+    device = Device(
+        serial_number=serial,
+        name="教室终端 " + serial[-6:],
+        device_type="display",
+        status="active",
+    )
+    db.add(device)
+    db.commit()
+    db.refresh(device)
+    return {"device_id": device.id, "serial_number": device.serial_number, "name": device.name}
+
+
 @router.get("/devices/{device_id}/configuration")
 def get_device_configuration(
     device_id: int,
@@ -60,21 +85,14 @@ def update_device_configuration(
     db: Session = Depends(get_db),
 ):
     device = _authenticate_device(device_id, serial_number, db)
-    lookup = data.school.lower()
-    school = db.scalar(select(School).where(School.status == "active", func.lower(School.code) == lookup))
+    school = db.scalar(
+        select(School).where(School.id == data.school_id, School.status == "active").with_for_update()
+    )
     if school is None:
-        matches = db.scalars(select(School).where(School.status == "active", func.lower(School.name) == lookup)).all()
-        if not matches:
-            raise HTTPException(status_code=404, detail="未找到该学校，请检查学校名称或学校注册码")
-        if len(matches) > 1 and data.school_address:
-            address = data.school_address.lower()
-            matches = [item for item in matches if address in (item.address or "").lower()]
-        if len(matches) != 1:
-            raise HTTPException(status_code=409, detail="存在多所同名学校，请填写学校地址或学校注册码")
-        school = matches[0]
-    school = db.scalar(select(School).where(School.id == school.id).with_for_update())
-    if school is None or school.status != "active":
         raise HTTPException(status_code=404, detail="学校不存在或已停用")
+    password_ok = data.password == str(school.id) or data.password.casefold() == school.code.casefold()
+    if not password_ok:
+        raise HTTPException(status_code=401, detail="学校密码不正确")
     classroom = db.scalar(
         select(Classroom).where(
             Classroom.school_id == school.id,
