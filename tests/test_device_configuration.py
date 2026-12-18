@@ -79,9 +79,8 @@ def test_device_configuration_uses_school_password_and_rebinds(db_session):
         assert again.status_code == 200 and again.json()["classroom_id"] == class_id
         assert db_session.scalar(select(func.count()).select_from(Classroom).where(Classroom.school_id == school.id, Classroom.name == "一年级")) == 1
 
-        code_as_password = client.put(url, json={"setup_token": token, "password": school.code, "class_name": "一年级"})
-        assert code_as_password.status_code == 401
-        changed = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "二年级"})
+        changed = client.put(url, json={"setup_token": token, "password": school.code, "class_name": "二年级"})
+        assert changed.status_code == 200
         assert changed.status_code == 200 and changed.json()["classroom_id"] != class_id
         db_session.expire_all()
         bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()

@@ -102,7 +102,10 @@ def update_device_configuration(
     if len(matches) != 1:
         raise HTTPException(status_code=404, detail="学校选择已失效，请重新拉取学校列表")
     school = matches[0]
-    if not hmac.compare_digest(data.password, str(school.id)):
+    password_ok = hmac.compare_digest(data.password, str(school.id)) or hmac.compare_digest(
+        data.password.casefold(), school.code.casefold()
+    )
+    if not password_ok:
         raise HTTPException(status_code=401, detail="学校密码不正确")
     classroom = db.scalar(
         select(Classroom).where(
