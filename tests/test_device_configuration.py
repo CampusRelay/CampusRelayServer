@@ -26,7 +26,7 @@ def test_device_auto_provision_and_public_school_list(db_session):
             School(name="停用学校", code="INACTIVE_SCHOOL", address="旧址", status="inactive"),
         ])
         db_session.commit()
-        listed = client.get("/device-setup/schools")
+        listed = client.get("/devices/schools")
         assert listed.status_code == 200
         schools = listed.json()["schools"]
         assert {item["address"] for item in schools} == {"东校区", "西校区"}

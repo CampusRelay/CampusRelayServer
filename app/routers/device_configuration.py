@@ -42,7 +42,7 @@ def _configuration_response(device_id: int, db: Session) -> dict:
     return {"device_id": device_id, "configured": True, "school_id": school.id, "school_name": school.name, "school_address": school.address, "classroom_id": classroom.id, "classroom_name": classroom.name, "bound_at": binding.bound_at}
 
 
-@router.get("/device-setup/schools")
+@router.get("/devices/schools")
 def list_device_setup_schools(db: Session = Depends(get_db)):
     schools = db.scalars(
         select(School).where(School.status == "active").order_by(School.id)
