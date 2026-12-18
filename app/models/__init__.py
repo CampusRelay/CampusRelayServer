@@ -287,6 +287,9 @@ class Message(Base):
     message_type: Mapped[str] = mapped_column(
         String(30), nullable=False, default="text", server_default="text"
     )
+    duration_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="queued", server_default="queued"
     )

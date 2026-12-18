@@ -91,9 +91,11 @@ def test_message_delivery_workflow(db_session):
                 "title": "测试通知",
                 "content": "这是一条测试消息",
                 "message_type": "text",
+                "duration_seconds": 7,
             },
         )
         assert sent.status_code == 201, sent.text
+        assert sent.json()["duration_seconds"] == 7
 
         message_id = sent.json()["message_id"]
         assert sent.json()["delivery_count"] == 1
@@ -101,6 +103,7 @@ def test_message_delivery_workflow(db_session):
         message = db_session.get(Message, message_id)
         assert message is not None
         assert message.content == "这是一条测试消息"
+        assert message.duration_seconds == 7
 
         delivery = db_session.scalar(
             select(MessageDelivery).where(
@@ -119,6 +122,7 @@ def test_message_delivery_workflow(db_session):
         assert pulled.status_code == 200, pulled.text
         assert pulled.json()["total"] == 1
         assert pulled.json()["messages"][0]["message_id"] == message_id
+        assert pulled.json()["messages"][0]["duration_seconds"] == 7
 
         db_session.refresh(delivery)
         assert delivery.status == "delivered"
@@ -153,6 +157,7 @@ def test_message_delivery_workflow(db_session):
         )
         assert listing.status_code == 200, listing.text
         assert listing.json()["total"] == 1
+        assert listing.json()["messages"][0]["duration_seconds"] == 7
         assert listing.json()["messages"][0]["deliveries"]["acknowledged"] == 1
 
     finally:

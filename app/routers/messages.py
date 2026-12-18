@@ -64,6 +64,7 @@ def send_classroom_message(
         title=data.title,
         content=data.content,
         message_type=data.message_type,
+        duration_seconds=data.duration_seconds,
         status="queued",
     )
     db.add(message)
@@ -97,6 +98,7 @@ def send_classroom_message(
             "title": message.title,
             "content": message.content,
             "message_type": message.message_type,
+            "duration_seconds": message.duration_seconds,
             "created_at": message.created_at.isoformat() if message.created_at else None,
         })
 
@@ -106,6 +108,7 @@ def send_classroom_message(
         "classroom_id": classroom_id,
         "delivery_count": len(device_ids),
         "message_status": message.status,
+        "duration_seconds": message.duration_seconds,
         "created_at": message.created_at,
     }
 
@@ -138,6 +141,7 @@ def list_classroom_messages(
             "title": message.title,
             "content": message.content,
             "message_type": message.message_type,
+            "duration_seconds": message.duration_seconds,
             "status": message.status,
             "created_at": message.created_at,
             "deliveries": {status: count for status, count in counts},
@@ -205,6 +209,7 @@ def pull_device_messages(
             "title": message.title,
             "content": message.content,
             "message_type": message.message_type,
+            "duration_seconds": message.duration_seconds,
             "created_at": message.created_at,
         })
 
