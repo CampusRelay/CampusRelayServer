@@ -1,4 +1,6 @@
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +14,8 @@ from app.schemas.schools import (
     SchoolResponse,
     SchoolUpdate,
 )
+
+TEST_SCHOOL_CODE_RE = re.compile(r"TEST-[A-Za-z0-9]{8}")
 
 router = APIRouter(
     prefix="/api/schools",
@@ -36,6 +40,17 @@ def normalize_school_data(data: dict) -> dict:
 
     if "code" in data and not data["code"]:
         raise HTTPException(status_code=422, detail="学校代码不能为空")
+
+    if "code" in data:
+        code = data["code"]
+        if code[:5].upper() == "TEST-":
+            code = "TEST-" + code[5:]
+            if TEST_SCHOOL_CODE_RE.fullmatch(code) is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="测试学校注册码格式应为 TEST-xxxxxxxx（8位字母或数字）",
+                )
+            data["code"] = code
 
     return data
 
