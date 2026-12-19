@@ -12,6 +12,9 @@ from app.models import PlatformAdmin, School, SchoolMembership, User
 router = APIRouter(prefix="/platform/users", tags=["Platform Users"])
 
 
+UserCategory = Literal["all", "server_admin", "school_admin", "ordinary"]
+
+
 class PlatformUserStatusUpdate(BaseModel):
     status: Literal["active", "inactive"]
 
@@ -19,11 +22,33 @@ class PlatformUserStatusUpdate(BaseModel):
 @router.get("")
 def list_platform_users(
     query: str = Query(default="", max_length=100),
+    category: UserCategory = Query(default="all"),
     limit: int = Query(default=100, ge=1, le=200),
     _admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     statement = select(User).order_by(User.created_at.desc(), User.id.desc()).limit(limit)
+    platform_admin_candidates = select(PlatformAdmin.user_id).where(PlatformAdmin.is_active.is_(True))
+    school_admin_candidates = select(SchoolMembership.user_id).where(
+        SchoolMembership.status == "active",
+        SchoolMembership.role.in_(("owner", "admin")),
+    )
+    if category == "server_admin":
+        super_admin_candidates = select(PlatformAdmin.user_id).where(
+            PlatformAdmin.is_active.is_(True),
+            PlatformAdmin.is_super_admin.is_(True),
+        )
+        statement = statement.where(
+            User.id.in_(platform_admin_candidates), User.id.not_in(super_admin_candidates)
+        )
+    elif category == "school_admin":
+        statement = statement.where(
+            User.id.in_(school_admin_candidates), User.id.not_in(platform_admin_candidates)
+        )
+    elif category == "ordinary":
+        statement = statement.where(
+            User.id.not_in(platform_admin_candidates), User.id.not_in(school_admin_candidates)
+        )
     keyword = query.strip()
     if keyword:
         pattern = f"%{keyword}%"

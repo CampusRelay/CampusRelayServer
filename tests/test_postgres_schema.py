@@ -1,4 +1,4 @@
-﻿from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text
 
 
 EXPECTED_TABLES = {
@@ -125,21 +125,30 @@ def test_role_check_constraints_exist(test_engine):
     classroom_constraints = inspector.get_check_constraints(
         "classroom_memberships"
     )
+    join_constraints = inspector.get_check_constraints(
+        "classroom_join_requests"
+    )
 
     assert any(
         "owner" in str(item["sqltext"])
         and "admin" in str(item["sqltext"])
         and "teacher" in str(item["sqltext"])
         and "student" in str(item["sqltext"])
-        and "parent" in str(item["sqltext"])
+        and "parent" not in str(item["sqltext"])
         for item in school_constraints
     )
 
     assert any(
         "teacher" in str(item["sqltext"])
         and "student" in str(item["sqltext"])
-        and "parent" in str(item["sqltext"])
+        and "parent" not in str(item["sqltext"])
         for item in classroom_constraints
+    )
+
+    assert any(
+        "student" in str(item["sqltext"])
+        and "parent" not in str(item["sqltext"])
+        for item in join_constraints
     )
 
 

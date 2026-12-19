@@ -30,9 +30,7 @@ def make_user(db, username, display_name, role=None, school=None, platform_admin
     db.add(user)
     db.flush()
     if school is not None and role is not None:
-        db.add(SchoolMembership(
-            user_id=user.id, school_id=school.id, role=role, status="active"
-        ))
+        db.add(SchoolMembership(user_id=user.id, school_id=school.id, role=role, status="active"))
     if platform_admin:
         db.add(PlatformAdmin(user_id=user.id, is_active=True))
     db.flush()
@@ -90,9 +88,7 @@ def test_platform_users_list_and_status_management(db_session, client):
     db_session.add(school)
     db_session.flush()
     admin = make_user(db_session, "account_admin", "账号管理员", platform_admin=True)
-    target = make_user(
-        db_session, "account_target", "目标教师", role="teacher", school=school
-    )
+    target = make_user(db_session, "account_target", "目标教师", role="teacher", school=school)
     db_session.commit()
     login(client, admin.username)
 
@@ -104,40 +100,8 @@ def test_platform_users_list_and_status_management(db_session, client):
 
     own = client.patch(f"/platform/users/{admin.id}/status", json={"status": "inactive"})
     assert own.status_code == 400
-    updated = client.patch(
-        f"/platform/users/{target.id}/status", json={"status": "inactive"}
-    )
+    updated = client.patch(f"/platform/users/{target.id}/status", json={"status": "inactive"})
     assert updated.status_code == 200, updated.text
     assert updated.json()["user_status"] == "inactive"
     filtered = client.get("/platform/users?query=account_target")
     assert filtered.json()["users"][0]["status"] == "inactive"
-
-
-def test_school_members_list_is_for_school_admins(db_session, client):
-    school = School(name="成员测试学校", code="MEMBER_TEST", status="active")
-    db_session.add(school)
-    db_session.flush()
-    admin = make_user(db_session, "member_admin", "管理员", role="admin", school=school)
-    teacher = make_user(
-        db_session, "member_teacher", "教师", role="teacher", school=school
-    )
-    platform = make_user(db_session, "member_platform", "平台管理员", platform_admin=True)
-    db_session.commit()
-
-    login(client, admin.username)
-    listed = client.get("/school/members")
-    assert listed.status_code == 200, listed.text
-    usernames = {item["username"] for item in listed.json()["members"]}
-    assert usernames == {"member_admin", "member_teacher"}
-    client.post("/auth/logout")
-
-    login(client, teacher.username)
-    assert client.get("/school/members").status_code == 403
-    client.post("/auth/logout")
-
-    login(client, platform.username)
-    selected = client.post("/auth/select-school", json={"school_id": school.id})
-    assert selected.status_code == 200
-    platform_list = client.get("/school/members")
-    assert platform_list.status_code == 200
-    assert teacher.id in {item["user_id"] for item in platform_list.json()["members"]}

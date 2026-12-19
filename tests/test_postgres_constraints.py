@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -97,7 +97,7 @@ def test_invalid_school_membership_role_rejected(db_session):
                 INSERT INTO school_memberships (
                     user_id, school_id, role
                 )
-                VALUES (:user_id, :school_id, 'superadmin')
+                VALUES (:user_id, :school_id, 'parent')
             """),
             {
                 "user_id": user_id,
@@ -117,7 +117,7 @@ def test_invalid_classroom_membership_role_rejected(db_session):
                 INSERT INTO classroom_memberships (
                     classroom_id, user_id, role
                 )
-                VALUES (:classroom_id, :user_id, 'owner')
+                VALUES (:classroom_id, :user_id, 'parent')
             """),
             {
                 "classroom_id": classroom_id,

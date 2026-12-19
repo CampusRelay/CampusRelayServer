@@ -97,7 +97,7 @@ class SchoolMembership(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "school_id", name="uq_school_membership"),
         CheckConstraint(
-            "role IN ('owner', 'admin', 'teacher', 'student', 'parent')",
+            "role IN ('owner', 'admin', 'teacher', 'student')",
             name="ck_school_membership_role"
         ),
         Index("ix_school_memberships_school_id", "school_id"),
@@ -166,7 +166,7 @@ class ClassroomMembership(Base):
             "classroom_id", "user_id", name="uq_classroom_membership"
         ),
         CheckConstraint(
-            "role IN ('teacher', 'student', 'parent')",
+            "role IN ('teacher', 'student')",
             name="ck_classroom_membership_role"
         ),
         Index("ix_classroom_memberships_user_id", "user_id"),
@@ -448,7 +448,7 @@ class ClassroomJoinRequest(Base):
     __tablename__ = "classroom_join_requests"
     __table_args__ = (
         CheckConstraint(
-            "requested_role IN ('student', 'parent')",
+            "requested_role IN ('student')",
             name="ck_classroom_join_requests_role",
         ),
         CheckConstraint(
