@@ -185,8 +185,11 @@ def pull_device_messages(
     deliveries = db.scalars(
         select(MessageDelivery)
         .join(Message, Message.id == MessageDelivery.message_id)
+        .join(DeviceBinding, DeviceBinding.device_id == MessageDelivery.device_id)
         .where(
             MessageDelivery.device_id == device.id,
+            DeviceBinding.unbound_at.is_(None),
+            DeviceBinding.classroom_id == Message.classroom_id,
             MessageDelivery.status.in_(("pending", "delivered")),
             Message.scheduled_at.is_(None) | (Message.scheduled_at <= datetime.now(timezone.utc)),
         )

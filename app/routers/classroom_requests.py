@@ -1,4 +1,5 @@
 import secrets
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -11,6 +12,9 @@ from app.auth.dependencies import (
 )
 from app.database import get_db
 from app.models import (
+    DeviceBinding,
+    Message,
+    MessageDelivery,
     Classroom,
     ClassroomMembership,
     School,
@@ -82,6 +86,7 @@ def create_school_classroom(
     duplicate = db.scalar(
         select(Classroom).where(
             Classroom.school_id == school.id,
+            Classroom.status != "deleted",
             func.lower(Classroom.name) == data.class_name.lower(),
         )
     )
@@ -131,7 +136,7 @@ def list_school_classrooms(
 ):
     _user, school = get_school_context(current, db)
 
-    query = select(Classroom).where(Classroom.school_id == school.id)
+    query = select(Classroom).where(Classroom.school_id == school.id, Classroom.status != "deleted")
     if not include_inactive:
         query = query.where(Classroom.status == "active")
 
@@ -209,6 +214,56 @@ def update_school_classroom(
             "grade": classroom.grade,
             "status": classroom.status,
         },
+    }
+
+
+@router.post("/school/classrooms/{classroom_id}/delete")
+def delete_school_classroom(
+    classroom_id: int,
+    current=Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    _, school = get_school_admin_context(current, db)
+
+    classroom = db.scalar(
+        select(Classroom)
+        .where(
+            Classroom.id == classroom_id,
+            Classroom.school_id == school.id,
+            Classroom.status.in_(("active", "inactive")),
+        )
+        .with_for_update()
+    )
+    if classroom is None:
+        raise HTTPException(status_code=404, detail="班级不存在")
+
+    now = datetime.now(timezone.utc)
+    bindings = db.scalars(
+        select(DeviceBinding)
+        .where(DeviceBinding.classroom_id == classroom.id, DeviceBinding.unbound_at.is_(None))
+        .with_for_update()
+    ).all()
+    for binding in bindings:
+        binding.unbound_at = now
+
+    deliveries = db.scalars(
+        select(MessageDelivery)
+        .join(Message, Message.id == MessageDelivery.message_id)
+        .where(
+            Message.classroom_id == classroom.id,
+            MessageDelivery.status.in_(("pending", "delivered")),
+        )
+        .with_for_update()
+    ).all()
+    for delivery in deliveries:
+        delivery.status = "expired"
+
+    classroom.status = "deleted"
+    db.commit()
+    return {
+        "status": "ok",
+        "message": "班级已删除；已绑定的设备将保持在线但不再接收消息，重新提交班级信息后可恢复接收",
+        "unbound_devices": len(bindings),
     }
 
 
