@@ -1,21 +1,16 @@
-
 from pydantic import BaseModel, Field, field_validator
 
 
-class ClassroomCreationRequestCreate(BaseModel):
+class ClassroomCreate(BaseModel):
     class_name: str = Field(min_length=1, max_length=80)
 
     @field_validator("class_name")
     @classmethod
-    def clean_class_name(cls, value):
+    def clean_class_name(cls, value: str) -> str:
         value = value.strip()
         if not value or any(ord(char) < 32 for char in value):
             raise ValueError("班级名称不能为空或包含非法字符")
         return value
-
-
-class ClassroomCreationRequestReject(BaseModel):
-    reason: str = Field(default="管理员拒绝班级创建申请", max_length=200)
 
 
 class ClassroomUpdate(BaseModel):
@@ -24,7 +19,7 @@ class ClassroomUpdate(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def clean_name(cls, value):
+    def clean_name(cls, value: str | None) -> str | None:
         if value is not None:
             value = value.strip()
             if not value or any(ord(char) < 32 for char in value):
@@ -33,7 +28,7 @@ class ClassroomUpdate(BaseModel):
 
     @field_validator("grade")
     @classmethod
-    def clean_grade(cls, value):
+    def clean_grade(cls, value: str | None) -> str | None:
         if value is not None:
             value = value.strip()
             if not value:
