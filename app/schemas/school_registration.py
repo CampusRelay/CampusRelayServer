@@ -11,6 +11,7 @@ class SchoolRegistrationCreate(BaseModel):
     username: str = Field(min_length=3, max_length=32)
     display_name: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=12, max_length=256)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
     @field_validator("username")
     @classmethod

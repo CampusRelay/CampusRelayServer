@@ -1,7 +1,7 @@
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,6 +20,7 @@ from app.schemas.school_registration import (
     SchoolRegistrationCreate,
     SchoolRegistrationReject,
 )
+from app.services.turnstile import verify_turnstile
 
 router = APIRouter(tags=["School Registration"])
 
@@ -69,8 +70,10 @@ def serialize_request(
 @router.post("/auth/school-register", status_code=202)
 def register_school(
     data: SchoolRegistrationCreate,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    verify_turnstile(data.turnstile_token)
     try:
         existing_user = db.scalar(
             select(User).where(func.lower(User.username) == data.username)

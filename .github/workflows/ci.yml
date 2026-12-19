@@ -161,6 +161,17 @@ jobs:
             -e "ssh" \
             ./ user@ssh.orlyn.top:/opt/campus-relay/incoming/
 
+      - name: Inject Turnstile secret into incoming environment
+        env:
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          set -eu
+          test -n "${TURNSTILE_SECRET_KEY:-}"
+          case "${TURNSTILE_SECRET_KEY}" in
+            *[!A-Za-z0-9_-]*) echo "TURNSTILE_SECRET_KEY contains unexpected characters" >&2; exit 1 ;;
+          esac
+          printf 'TURNSTILE_SECRET_KEY=%s\n' "$TURNSTILE_SECRET_KEY" | ssh ssh.orlyn.top 'umask 077; cat > /opt/campus-relay/incoming/.env'
+
       - name: Activate deployment
         run: |
           ssh ssh.orlyn.top "bash /opt/campus-relay/incoming/deploy/activate.sh ${GITHUB_SHA}"

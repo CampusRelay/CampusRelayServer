@@ -19,6 +19,7 @@ from app.auth.security import (
 from app.database import get_db
 from app.models import School, SchoolMembership, User, UserSession
 from app.schemas.auth import LoginRequest, SelectSchoolRequest
+from app.services.turnstile import verify_turnstile
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -52,8 +53,10 @@ def _active_schools(db: Session, user_id: int) -> list[dict]:
 def login(
     payload: LoginRequest,
     response: Response,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    verify_turnstile(payload.turnstile_token)
     username = payload.username.strip().lower()
     user = db.scalar(select(User).where(User.username == username))
 

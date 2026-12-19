@@ -1,10 +1,11 @@
-﻿import pytest
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.security import hash_password
 from app.database import get_db
 from app.main import app
 from app.models import PlatformAdmin, School, SchoolMembership, User
+from app.services import turnstile as turnstile_service
 
 
 @pytest.fixture
@@ -166,3 +167,39 @@ def test_school_api_allows_platform_admin(client, db_session):
 
     assert response.status_code == 200
     assert isinstance(response.json(), list)
+
+def test_login_requires_turnstile_when_configured(client, db_session, monkeypatch):
+    create_user(db_session)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
+
+    response = client.post("/auth/login", json={"username": "test_user", "password": "TestPassword123!"})
+
+    assert response.status_code == 400
+    assert "人机验证" in response.json()["detail"]
+
+
+def test_login_accepts_valid_turnstile(client, db_session, monkeypatch):
+    create_user(db_session)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"success": True}
+
+    def fake_post(url, data, timeout):
+        captured.update(url=url, data=data, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(turnstile_service.httpx, "post", fake_post)
+    response = client.post(
+        "/auth/login",
+        json={"username": "test_user", "password": "TestPassword123!", "turnstile_token": "valid-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["data"]["secret"] == "test-secret"
+    assert captured["data"]["response"] == "valid-token"

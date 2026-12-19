@@ -139,6 +139,8 @@ uv pip compile requirements.txt --python-version 3.14 --python-platform x86_64-m
 
 部署通过 GitHub Actions、`cloudflared access ssh` 和 `rsync` 传输文件。SSH 主机沿用 `ssh.orlyn.top`，不会要求 Cloudflare Service Token。
 
+登录、教师注册、学校注册接入 Cloudflare Turnstile（托管模式，主机名 `cr.orlyn.top`）。服务端密钥保存在 GitHub Actions Secret `TURNSTILE_SECRET_KEY`，部署时写入新版本的 `.env`（权限 600），不会进入 Git；未配置该变量时后端跳过校验（仅用于本地测试）。
+
 Web 管理端与后端分开发布：在 Actions 中手动运行 `Deploy Website`，工作流会拉取 CampusRelayWeb 最新 `main`、构建并打包，再执行 `deploy/activate-web.sh`
 把产物发布到带提交号的新目录，验证 Nginx 本机和公网入口后切换 `/opt/campus-relay/frontend/dist`；任何一步失败都会自动恢复上一个版本。无需改动 Nginx 或 Cloudflare 配置。
 

@@ -26,6 +26,7 @@ from app.schemas.teacher_registration import (
 from app.services.registration import (
     hash_registration_ip,
 )
+from app.services.turnstile import verify_turnstile
 
 router = APIRouter(tags=["Teacher Registration"])
 
@@ -105,6 +106,7 @@ def register_teacher(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    verify_turnstile(data.turnstile_token)
     now = utc_now()
     ip_hash = hash_registration_ip(get_client_ip(request))
 
