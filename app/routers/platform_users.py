@@ -31,7 +31,11 @@ def list_platform_users(
     platform_admin_candidates = select(PlatformAdmin.user_id).where(PlatformAdmin.is_active.is_(True))
     school_admin_candidates = select(SchoolMembership.user_id).where(
         SchoolMembership.status == "active",
-        SchoolMembership.role.in_(("owner", "admin")),
+        SchoolMembership.role == "admin",
+    )
+    school_owner_candidates = select(SchoolMembership.user_id).where(
+        SchoolMembership.status == "active",
+        SchoolMembership.role == "owner",
     )
     if category == "server_admin":
         super_admin_candidates = select(PlatformAdmin.user_id).where(
@@ -47,7 +51,9 @@ def list_platform_users(
         )
     elif category == "ordinary":
         statement = statement.where(
-            User.id.not_in(platform_admin_candidates), User.id.not_in(school_admin_candidates)
+            User.id.not_in(platform_admin_candidates),
+            User.id.not_in(school_admin_candidates),
+            User.id.not_in(school_owner_candidates),
         )
     keyword = query.strip()
     if keyword:

@@ -67,9 +67,9 @@ def test_platform_users_account_categories_exclude_owner(db_session, client):
         for user in (super_user, server_user, school_owner, school_admin, teacher, student, plain)
     }
     assert usernames("server_admin") == {"filter_server"}
-    assert usernames("school_admin") == {"filter_school_owner", "filter_school_admin"}
+    assert usernames("school_admin") == {"filter_school_admin"}
     assert usernames("ordinary") == {"filter_teacher", "filter_student", "filter_plain"}
-    assert "filter_owner" not in usernames("server_admin") | usernames("school_admin") | usernames(
-        "ordinary"
-    )
+    categorized = usernames("server_admin") | usernames("school_admin") | usernames("ordinary")
+    assert "filter_owner" not in categorized
+    assert "filter_school_owner" not in categorized
     assert client.get("/platform/users?category=unknown").status_code == 422
