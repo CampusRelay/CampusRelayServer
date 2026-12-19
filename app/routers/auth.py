@@ -99,7 +99,7 @@ def login(
         max_age=SESSION_SECONDS,
         httponly=True,
         secure=True,
-        samesite="strict",
+        samesite="lax",
         path="/",
     )
 
@@ -113,6 +113,7 @@ def login(
         },
         "is_platform_admin": is_platform_admin,
         "is_super_admin": is_super_admin,
+        "session_token": token,
         "expires_at": expires_at,
     }
 
@@ -230,6 +231,10 @@ def logout(
     db: Session = Depends(get_db),
 ):
     token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        authorization = request.headers.get("Authorization", "")
+        if authorization.lower().startswith("bearer "):
+            token = authorization[7:].strip()
     if token:
         session = db.scalar(
             select(UserSession).where(
@@ -245,6 +250,6 @@ def logout(
         path="/",
         secure=True,
         httponly=True,
-        samesite="strict",
+        samesite="lax",
     )
     return {"status": "ok", "message": "Logged out"}

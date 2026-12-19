@@ -36,6 +36,10 @@ def get_current_session(
 ) -> dict:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
+        authorization = request.headers.get("Authorization", "")
+        if authorization.lower().startswith("bearer "):
+            token = authorization[7:].strip()
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
