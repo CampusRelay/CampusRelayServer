@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class SchoolRegistrationCreate(BaseModel):
     school_name: str = Field(min_length=1, max_length=150)
+    district_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
     address: str = Field(default="", max_length=100)
     contact: str = Field(default="", max_length=30)
     phone: str = Field(default="", max_length=30)

@@ -503,6 +503,8 @@ class SchoolRegistrationRequest(Base):
     request_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     school_name: Mapped[str] = mapped_column(String(150), nullable=False)
     address: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    district_code: Mapped[str | None] = mapped_column(String(6))
+    postcode: Mapped[str | None] = mapped_column(String(6))
     contact: Mapped[str] = mapped_column(String(30), nullable=False, default="")
     phone: Mapped[str] = mapped_column(String(30), nullable=False, default="")
     username: Mapped[str] = mapped_column(String(32), nullable=False, index=True)

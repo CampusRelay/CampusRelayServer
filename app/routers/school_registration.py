@@ -20,28 +20,23 @@ from app.schemas.school_registration import (
     SchoolRegistrationCreate,
     SchoolRegistrationReject,
 )
+from app.services.regions import get_region, region_list
 from app.services.turnstile import verify_turnstile
 
 router = APIRouter(tags=["School Registration"])
-
-SCHOOL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
 
 def utc_now():
     return datetime.now(timezone.utc)
 
 
-def generate_school_code(db: Session) -> str:
-    for _attempt in range(20):
-        code = "SCH-" + "".join(
-            secrets.choice(SCHOOL_CODE_ALPHABET) for _ in range(8)
-        )
-        exists = db.scalar(
-            select(School.id).where(func.lower(School.code) == code.lower())
-        )
-        if exists is None:
-            return code
-    raise HTTPException(status_code=500, detail="无法生成学校注册码，请稍后重试")
+def generate_school_code(db: Session, postcode: str) -> str:
+    prefix = f"SCH-{postcode}"
+    codes = db.scalars(select(School.code).where(School.code.like(prefix + "__"))).all()
+    used = [int(code[-2:]) for code in codes if len(code) == len(prefix) + 2 and code[-2:].isdigit()]
+    next_sequence = max(used, default=0) + 1
+    if next_sequence > 99:
+        raise HTTPException(status_code=409, detail="该区县的学校注册码顺序号已用完，请联系管理员处理")
+    return f"{prefix}{next_sequence:02d}"
 
 
 def serialize_request(
@@ -52,6 +47,8 @@ def serialize_request(
         "request_id": row.request_id,
         "school_name": row.school_name,
         "address": row.address,
+        "district_code": row.district_code,
+        "postcode": row.postcode,
         "contact": row.contact,
         "phone": row.phone,
         "username": row.username,
@@ -67,6 +64,11 @@ def serialize_request(
     }
 
 
+@router.get("/auth/registration-regions")
+def registration_regions():
+    return {"status": "ok", "regions": region_list()}
+
+
 @router.post("/auth/school-register", status_code=202)
 def register_school(
     data: SchoolRegistrationCreate,
@@ -74,6 +76,17 @@ def register_school(
     db: Session = Depends(get_db),
 ):
     verify_turnstile(data.turnstile_token)
+    region = get_region(data.district_code)
+    if region is None:
+        raise HTTPException(status_code=422, detail="请选择有效的学校所在区县")
+    address_parts = [region["province"]]
+    if region["city"] != region["province"]:
+        address_parts.append(region["city"])
+    if region["name"] not in (region["province"], region["city"]):
+        address_parts.append(region["name"])
+    full_address = "".join(address_parts) + data.address
+    if len(full_address) > 100:
+        raise HTTPException(status_code=422, detail="完整地址过长，请精简街道或详细地址")
     try:
         existing_user = db.scalar(
             select(User).where(func.lower(User.username) == data.username)
@@ -101,7 +114,9 @@ def register_school(
         row = SchoolRegistrationRequest(
             request_id="srq_" + secrets.token_urlsafe(24),
             school_name=data.school_name,
-            address=data.address,
+            address=full_address,
+            district_code=data.district_code,
+            postcode=region["zipCode"],
             contact=data.contact,
             phone=data.phone,
             username=data.username,
@@ -116,6 +131,7 @@ def register_school(
             "status": "pending",
             "request_id": row.request_id,
             "school_name": row.school_name,
+            "postcode": row.postcode,
             "message": "学校注册申请已提交，等待服务器管理员审核",
         }
     except HTTPException:
@@ -191,7 +207,9 @@ def approve_school_registration_request(
         if duplicate is not None:
             raise HTTPException(status_code=409, detail="该登录账号已经被其他用户使用")
 
-        code = generate_school_code(db)
+        if not row.postcode:
+            raise HTTPException(status_code=409, detail="该申请缺少区县邮编信息，请拒绝后重新提交")
+        code = generate_school_code(db, row.postcode)
         user = User(
             username=row.username,
             password_hash=row.password_hash,

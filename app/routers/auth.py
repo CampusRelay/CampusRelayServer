@@ -43,6 +43,7 @@ def _active_schools(db: Session, user_id: int) -> list[dict]:
         {
             "school_id": school.id,
             "school_name": school.name,
+            "school_code": school.code,
             "role": membership.role,
         }
         for membership, school in rows
@@ -151,6 +152,7 @@ def get_me(
             active_school = {
                 "school_id": school.id,
                 "school_name": school.name,
+                "school_code": school.code,
                 "role": "platform_admin",
             }
 
@@ -205,6 +207,7 @@ def select_school(
                     "active_school": {
                         "school_id": school.id,
                         "school_name": school.name,
+                        "school_code": school.code,
                         "role": "platform_admin",
                     },
                 }
@@ -222,6 +225,7 @@ def select_school(
         "active_school": {
             "school_id": school.id,
             "school_name": school.name,
+            "school_code": school.code,
             "role": membership.role,
         },
     }
