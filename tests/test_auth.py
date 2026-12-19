@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
@@ -88,6 +89,10 @@ def test_login_success(client, db_session):
     assert response.json()["status"] == "ok"
     assert response.json()["user"]["username"] == "test_user"
     assert "campusrelay_session" in client.cookies
+    assert "Max-Age=1209600" in response.headers.get("set-cookie", "")
+    expires_at = datetime.fromisoformat(response.json()["expires_at"])
+    remaining = expires_at - datetime.now(timezone.utc)
+    assert timedelta(days=13, hours=23) < remaining <= timedelta(days=14, minutes=1)
 
 
 def test_login_invalid_password(client, db_session):

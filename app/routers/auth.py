@@ -23,7 +23,7 @@ from app.services.turnstile import verify_turnstile
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-SESSION_HOURS = 12
+SESSION_HOURS = 14 * 24
 SESSION_SECONDS = SESSION_HOURS * 60 * 60
 
 

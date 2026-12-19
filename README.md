@@ -228,3 +228,12 @@ bash /opt/campus-relay/incoming/deploy/activate.sh <完整的40位Git提交SHA>
 - 部署环境变量只保存在服务器 `/etc/campus-relay/server.env`。
 - 部署目标是 `/opt/campus-relay`，不触碰旧站点 `/var/www/filehub`。
 - 服务仅绑定 `127.0.0.1:8101`，不直接暴露公网端口。
+
+## 更新日志发布约定
+
+网页端更新日志页（`https://cr.orlyn.top/changelog`）会自动汇总 CampusRelayClient、CampusRelayServer、CampusRelayWeb 三个仓库的 GitHub Releases。
+
+- 每次功能或修复上线后，都必须为对应仓库创建或更新 GitHub Release，不能只发客户端。
+- 后端、网页端也使用各自的 `vX.Y.Z` 标签，标题分别写「CampusRelay 后端 vX.Y.Z」「CampusRelay 网页端 vX.Y.Z」。
+- Release Notes 写用户能理解的变更；已发布版本可编辑 Notes，网页端会自动读取。
+- 示例：`gh release create vX.Y.Z -R CampusRelay/CampusRelayServer --target main --title "CampusRelay 后端 vX.Y.Z" --notes-file notes.md`。
