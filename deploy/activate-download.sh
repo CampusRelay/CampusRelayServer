@@ -3,6 +3,9 @@ set -Eeuo pipefail
 
 DEPLOY_SHA="${1:?missing deploy sha}"
 ARCHIVE="${2:?missing download site archive}"
+ASSET_URL="${3:?missing client asset url}"
+ASSET_SHA="${4:?missing client asset sha256}"
+ASSET_FILENAME="${5:?missing client asset filename}"
 APP_ROOT="${APP_ROOT:-/opt/campus-relay}"
 SITE_ROOT="${SITE_ROOT:-${APP_ROOT}/download-site}"
 RELEASES_DIR="${SITE_ROOT}/releases"
@@ -25,17 +28,44 @@ WORK_DIR="$(mktemp -d)"
 cleanup() { rm -rf -- "${WORK_DIR}"; }
 trap cleanup EXIT
 tar -xzf "${ARCHIVE}" -C "${WORK_DIR}"
-if [[ ! -f "${WORK_DIR}/index.html" || ! -f "${WORK_DIR}/releases.json" || ! -d "${WORK_DIR}/files" ]]; then
-  echo "download site archive is missing index.html, releases.json or files/" >&2
+if [[ ! -f "${WORK_DIR}/index.html" || ! -f "${WORK_DIR}/releases.json" ]]; then
+  echo "download site archive is missing index.html or releases.json" >&2
   exit 1
 fi
-compgen -G "${WORK_DIR}/files/*.zip" >/dev/null || { echo "download site archive has no client ZIP" >&2; exit 1; }
+if [[ ! "${ASSET_FILENAME}" =~ ^CampusRelayClient-[A-Za-z0-9._-]+-win-x64\.zip$ ]]; then
+  echo "invalid client asset filename" >&2
+  exit 2
+fi
+if [[ ! "${ASSET_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "invalid client asset sha256" >&2
+  exit 2
+fi
+ASSET_PATH="${WORK_DIR}/${ASSET_FILENAME}"
+DOWNLOADED=0
+for prefix in "https://gh-proxy.com/" "https://gh.ddlc.top/" "https://gh-proxy.org/" "https://ghfile.geekertao.top/" ""; do
+  source_url="${prefix}${ASSET_URL}"
+  echo "downloading client asset: ${source_url}"
+  rm -f -- "${ASSET_PATH}"
+  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 300 --speed-time 20 --speed-limit 20000 "${source_url}" -o "${ASSET_PATH}"; then
+    actual="$(sha256sum "${ASSET_PATH}" | awk '{print $1}')"
+    if [[ "${actual}" == "${ASSET_SHA}" ]]; then DOWNLOADED=1; break; fi
+    echo "SHA-256 mismatch from ${prefix:-GitHub official}; trying next source" >&2
+  else
+    echo "download failed from ${prefix:-GitHub official}; trying next source" >&2
+  fi
+done
+if [[ "${DOWNLOADED}" -ne 1 ]]; then
+  echo "could not download client asset or SHA-256 verification failed" >&2
+  exit 1
+fi
+echo "client asset downloaded and verified: ${ASSET_FILENAME}"
 
 sudo install -d -o campusrelay -g campusrelay -m 755 "${SITE_ROOT}" "${RELEASES_DIR}"
 NEW_RELEASE="${RELEASES_DIR}/${DEPLOY_SHA}"
 sudo rm -rf -- "${NEW_RELEASE}"
-sudo install -d -o campusrelay -g campusrelay -m 755 "${NEW_RELEASE}"
-sudo cp -a "${WORK_DIR}/." "${NEW_RELEASE}/"
+sudo install -d -o campusrelay -g campusrelay -m 755 "${NEW_RELEASE}" "${NEW_RELEASE}/files"
+sudo cp "${WORK_DIR}/index.html" "${WORK_DIR}/releases.json" "${NEW_RELEASE}/"
+sudo cp "${ASSET_PATH}" "${NEW_RELEASE}/files/${ASSET_FILENAME}"
 sudo chown -R campusrelay:campusrelay "${NEW_RELEASE}"
 sudo chmod -R u=rwX,go=rX "${NEW_RELEASE}"
 

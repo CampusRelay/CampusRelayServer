@@ -18,52 +18,43 @@ jobs:
       - name: Check out deployment scripts
         uses: actions/checkout@v7
 
-      - name: Download latest CampusRelayClient release
+      - name: Read latest CampusRelayClient release metadata
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$(gh api repos/CampusRelay/CampusRelayClient/releases/latest --jq .tag_name)"
-          published="$(gh api repos/CampusRelay/CampusRelayClient/releases/latest --jq .published_at)"
-          test -n "$tag"
-          echo "CLIENT_TAG=$tag" >> "$GITHUB_ENV"
-          echo "CLIENT_PUBLISHED=$published" >> "$GITHUB_ENV"
-          rm -rf /tmp/client-release
-          mkdir -p /tmp/client-release
-          gh release download "$tag" -R CampusRelay/CampusRelayClient -p '*-win-x64.zip' -D /tmp/client-release
-          ls -lh /tmp/client-release
+          gh api repos/CampusRelay/CampusRelayClient/releases/latest > /tmp/client-release.json
 
-      - name: Build download manifest and site archive
+      - name: Build download manifest and page archive
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import datetime, hashlib, json, os, shutil
+          import datetime, json, os
           from pathlib import Path
-          zips = list(Path('/tmp/client-release').glob('*-win-x64.zip'))
-          if len(zips) != 1:
-              raise SystemExit(f'expected one client zip, found {len(zips)}')
-          zip_path = zips[0]
-          tag = os.environ['CLIENT_TAG']
-          published = os.environ.get('CLIENT_PUBLISHED') or datetime.datetime.now(datetime.timezone.utc).isoformat()
-          sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-          files_dir = Path('download-site/files')
-          files_dir.mkdir(parents=True, exist_ok=True)
-          shutil.copy2(zip_path, files_dir / zip_path.name)
+          r = json.load(open('/tmp/client-release.json'))
+          assets = [a for a in r.get('assets', []) if a.get('name', '').endswith('-win-x64.zip')]
+          if len(assets) != 1:
+              raise SystemExit(f'expected one client zip, found {len(assets)}')
+          a = assets[0]
+          digest = a.get('digest', '') or ''
+          if not digest.startswith('sha256:'):
+              raise SystemExit('latest client asset has no sha256 digest')
+          sha = digest.split(':', 1)[1]
+          tag = r['tag_name']; name = a['name']; size = int(a['size']); url = a['browser_download_url']
+          published = r.get('published_at') or datetime.datetime.now(datetime.timezone.utc).isoformat()
           manifest = {
               'generated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'latest': {
-                  'version': tag.lstrip('v'),
-                  'tag': tag,
-                  'file': '/files/' + zip_path.name,
-                  'filename': zip_path.name,
-                  'size': zip_path.stat().st_size,
-                  'sha256': sha,
-                  'github_url': f'https://github.com/CampusRelay/CampusRelayClient/releases/download/{tag}/{zip_path.name}',
-                  'published_at': published,
-                  'platform': 'Windows x64',
+                  'version': tag.lstrip('v'), 'tag': tag, 'file': '/files/' + name,
+                  'filename': name, 'size': size, 'sha256': sha,
+                  'github_url': url, 'published_at': published, 'platform': 'Windows x64',
               },
           }
-          Path('download-site/releases.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+          Path('download-site/releases.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              print('ASSET_URL=' + url, file=env)
+              print('ASSET_NAME=' + name, file=env)
+              print('ASSET_SHA=' + sha, file=env)
           print(json.dumps(manifest['latest'], ensure_ascii=False))
           PY
           tar -C download-site -czf /tmp/campusrelay-download-site.tar.gz .
@@ -101,7 +92,7 @@ jobs:
 
       - name: Activate download site
         run: |
-          ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz" < deploy/activate-download.sh
+          ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz '$ASSET_URL' '$ASSET_SHA' '$ASSET_NAME'" < deploy/activate-download.sh
 
       - name: Verify download site and asset SHA-256
         run: |
