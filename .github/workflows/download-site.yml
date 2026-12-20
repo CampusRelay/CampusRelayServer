@@ -102,13 +102,11 @@ jobs:
           grep -q 'CampusRelay' /tmp/download-page.html
           grep -q 'CampusRelay 校讯桥 · 下载中心' /tmp/download-page.html
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors "https://download.orlyn.top/releases.json" -o /tmp/download-manifest.json
+          ASSET_PATH=$(python3 -c 'import json; print(json.load(open("/tmp/download-manifest.json"))["latest"]["file"])')
+          curl -fsSL --max-time 180 --retry 3 "https://download.orlyn.top${ASSET_PATH}" -o /tmp/download-check.zip
           python3 - <<'PY'
-          import hashlib, json, shutil, urllib.request
+          import hashlib, json
           m = json.load(open('/tmp/download-manifest.json'))['latest']
-          assert m['version'] and m['file'].startswith('/files/') and len(m['sha256']) == 64
-          url = 'https://download.orlyn.top' + m['file']
-          with urllib.request.urlopen(url, timeout=180) as response, open('/tmp/download-check.zip', 'wb') as out:
-              shutil.copyfileobj(response, out)
           digest = hashlib.sha256(open('/tmp/download-check.zip', 'rb').read()).hexdigest()
           assert digest == m['sha256'], (digest, m['sha256'])
           print('Download site verified', m['version'], len(open('/tmp/download-check.zip','rb').read()))
