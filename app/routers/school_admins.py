@@ -11,6 +11,7 @@ from app.auth.dependencies import require_platform_admin
 from app.auth.security import hash_password
 from app.database import get_db
 from app.models import School, SchoolMembership, User, UserSession
+from app.services.audit import record_audit
 
 router = APIRouter(prefix="/platform/school-admins", tags=["School Administrators"])
 ADMIN_ROLES = ("owner", "admin")
@@ -155,6 +156,7 @@ def add_school_admin(
                 if membership.role not in ADMIN_ROLES:
                     membership.role = "admin"
                 membership.status = "active"
+            record_audit(db, admin["user"], "学校管理员", "添加", f"将已有账号「{existing.display_name}」（@{existing.username}）设为学校管理员", school_id=school.id, school_name=school.name)
             db.commit()
             db.refresh(membership)
             return {
@@ -181,6 +183,7 @@ def add_school_admin(
             status="active",
         )
         db.add(membership)
+        record_audit(db, admin["user"], "学校管理员", "添加", f"创建学校管理员账号「{user.display_name}」（@{user.username}）", school_id=school.id, school_name=school.name)
         db.commit()
         db.refresh(membership)
         db.refresh(user)
@@ -202,7 +205,7 @@ def add_school_admin(
 def update_school_admin(
     membership_id: int,
     data: SchoolAdminUpdate,
-    _admin=Depends(require_platform_admin),
+    admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     row = db.execute(
@@ -239,6 +242,7 @@ def update_school_admin(
                 .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
                 .values(revoked_at=datetime.now(timezone.utc))
             )
+        record_audit(db, admin["user"], "学校管理员", "修改", f"修改学校管理员「{user.display_name}」（@{user.username}）：{'、'.join(sorted(changes))}", school_id=school.id, school_name=school.name)
         db.commit()
         db.refresh(user)
         return {
@@ -257,7 +261,7 @@ def update_school_admin(
 @router.delete("/{membership_id}")
 def remove_school_admin(
     membership_id: int,
-    _admin=Depends(require_platform_admin),
+    admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     membership = db.scalar(
@@ -287,6 +291,10 @@ def remove_school_admin(
     if remaining == 0:
         raise HTTPException(status_code=400, detail="每所学校至少需要保留一名学校管理员")
 
+    target_user = db.get(User, membership.user_id)
+    target_school = db.get(School, membership.school_id)
+    detail_name = target_user.display_name if target_user else str(membership.user_id)
     db.delete(membership)
+    record_audit(db, admin["user"], "学校管理员", "移除", f"移除学校管理员「{detail_name}」", school_id=membership.school_id, school_name=target_school.name if target_school else None)
     db.commit()
     return {"status": "ok", "message": "已删除学校管理员身份，账号本身仍然保留"}

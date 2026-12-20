@@ -21,6 +21,7 @@ from app.models import (
     SchoolMembership,
 )
 from app.schemas.classrooms import ClassroomCreate, ClassroomUpdate
+from app.services.audit import record_audit
 
 router = APIRouter(tags=["Classrooms"])
 
@@ -95,6 +96,7 @@ def create_school_classroom(
 
     try:
         classroom = create_classroom(db, school.id, data.class_name, user.id)
+        record_audit(db, user, "班级", "创建", f"创建班级「{classroom.name}」", school_id=school.id, school_name=school.name)
         db.commit()
         db.refresh(classroom)
     except IntegrityError:
@@ -168,7 +170,7 @@ def update_school_classroom(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    _, school = get_school_admin_context(current, db)
+    user, school = get_school_admin_context(current, db)
 
     classroom = db.scalar(
         select(Classroom)
@@ -202,6 +204,7 @@ def update_school_classroom(
     if "grade" in changes:
         classroom.grade = data.grade
 
+    record_audit(db, user, "班级", "修改", f"修改班级「{classroom.name}」：{'、'.join(sorted(changes))}", school_id=school.id, school_name=school.name)
     db.commit()
     db.refresh(classroom)
 
@@ -223,7 +226,7 @@ def delete_school_classroom(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    _, school = get_school_admin_context(current, db)
+    user, school = get_school_admin_context(current, db)
 
     classroom = db.scalar(
         select(Classroom)
@@ -259,6 +262,7 @@ def delete_school_classroom(
         delivery.status = "expired"
 
     classroom.status = "deleted"
+    record_audit(db, user, "班级", "删除", f"删除班级「{classroom.name}」，解绑 {len(bindings)} 台设备", school_id=school.id, school_name=school.name)
     db.commit()
     return {
         "status": "ok",
@@ -273,7 +277,7 @@ def deactivate_school_classroom(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    _, school = get_school_admin_context(current, db)
+    user, school = get_school_admin_context(current, db)
 
     classroom = db.scalar(
         select(Classroom)
@@ -288,6 +292,7 @@ def deactivate_school_classroom(
         raise HTTPException(status_code=404, detail="班级不存在")
 
     classroom.status = "inactive"
+    record_audit(db, user, "班级", "停用", f"停用班级「{classroom.name}」", school_id=school.id, school_name=school.name)
     db.commit()
 
     return {"status": "ok", "message": "班级已停用"}

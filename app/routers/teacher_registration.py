@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_platform_admin
 from app.auth.security import hash_password
 from app.database import get_db
+from app.services.audit import record_audit
 from app.models import (
     RegistrationRateLimit,
     School,
@@ -414,6 +415,7 @@ def approve_teacher_registration(
         row.reviewed_by_user_id = admin["user"].id
         row.user_id = user.id
         row.review_note = "平台管理员批准"
+        record_audit(db, admin["user"], "审核", "通过", f"批准教师注册「{user.display_name}」（@{user.username}）加入「{school.name}」", school_id=school.id, school_name=school.name)
 
         db.commit()
 
@@ -461,6 +463,8 @@ def reject_teacher_registration(
     row.reviewed_at = utc_now()
     row.reviewed_by_user_id = admin["user"].id
     row.review_note = data.reason.strip() or "管理员拒绝注册"
+    rejected_school = db.get(School, row.school_id)
+    record_audit(db, admin["user"], "审核", "拒绝", f"拒绝教师注册「{row.display_name}」（@{row.username}）：{row.review_note}", school_id=row.school_id, school_name=rejected_school.name if rejected_school else None)
 
     db.commit()
 

@@ -20,7 +20,11 @@ EXPECTED_TABLES = {
 
     "school_registration_requests",
     "teacher_registration_requests",
-    "registration_rate_limits",}
+    "registration_rate_limits",
+    "message_sender_names",
+    "audit_logs",
+    "device_diagnostic_reports",
+}
 
 
 def test_all_models_are_registered():

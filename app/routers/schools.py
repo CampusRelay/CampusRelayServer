@@ -14,6 +14,7 @@ from app.schemas.schools import (
     SchoolResponse,
     SchoolUpdate,
 )
+from app.services.audit import record_audit
 
 TEST_SCHOOL_CODE_RE = re.compile(r"TEST-[A-Za-z0-9]{8}")
 
@@ -97,6 +98,7 @@ def get_school(school_id: int, db: Session = Depends(get_db)):
 )
 def create_school(
     payload: SchoolCreate,
+    admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     data = normalize_school_data(payload.model_dump())
@@ -105,6 +107,8 @@ def create_school(
 
     school = School(**data)
     db.add(school)
+    db.flush()
+    record_audit(db, admin["user"], "学校", "创建", f"创建学校「{school.name}」（{school.code}）", school_id=school.id, school_name=school.name)
 
     try:
         db.commit()
@@ -123,6 +127,7 @@ def create_school(
 def update_school(
     school_id: int,
     payload: SchoolUpdate,
+    admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     school = db.get(School, school_id)
@@ -140,6 +145,7 @@ def update_school(
     for field, value in data.items():
         setattr(school, field, value)
 
+    record_audit(db, admin["user"], "学校", "修改", f"修改学校「{school.name}」：{'、'.join(sorted(data.keys()))}", school_id=school.id, school_name=school.name)
     try:
         db.commit()
         db.refresh(school)
@@ -156,6 +162,7 @@ def update_school(
 @router.delete("/{school_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_school(
     school_id: int,
+    admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     school = db.get(School, school_id)
@@ -163,7 +170,9 @@ def delete_school(
     if school is None:
         raise HTTPException(status_code=404, detail="学校不存在")
 
+    school_name, school_code = school.name, school.code
     db.delete(school)
+    record_audit(db, admin["user"], "学校", "删除", f"删除学校「{school_name}」（{school_code}）", school_id=school_id, school_name=school_name)
 
     try:
         db.commit()

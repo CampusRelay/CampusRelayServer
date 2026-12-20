@@ -9,6 +9,7 @@ from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import Device, DeviceBinding, Classroom, School, SchoolMembership
 from app.schemas.devices import DeviceCreate, DeviceBind
+from app.services.audit import record_audit
 from app.websocket.manager import is_device_online
 
 router = APIRouter(tags=["School Devices"])
@@ -138,7 +139,8 @@ def register_device(
 ):
     user, school_id = get_school_admin(current, db)
 
-    get_school_classroom(db, data.classroom_id, school_id)
+    classroom = get_school_classroom(db, data.classroom_id, school_id)
+    school_name = db.scalar(select(School.name).where(School.id == school_id))
 
     occupied = db.scalar(
         select(DeviceBinding.id).where(
@@ -172,6 +174,7 @@ def register_device(
                 bound_by_user_id=user.id,
             )
         )
+        record_audit(db, user, "设备", "登记", f"登记设备「{device.name}」并绑定班级「{classroom.name}」", school_id=school_id, school_name=school_name)
         db.commit()
         db.refresh(device)
 
@@ -197,7 +200,8 @@ def bind_device(
 ):
     user, school_id = get_school_admin(current, db)
 
-    get_school_classroom(db, data.classroom_id, school_id)
+    classroom = get_school_classroom(db, data.classroom_id, school_id)
+    school_name = db.scalar(select(School.name).where(School.id == school_id))
 
     device = db.scalar(
         select(Device).where(Device.id == device_id).with_for_update()
@@ -231,6 +235,7 @@ def bind_device(
         )
     )
     device.status = "active"
+    record_audit(db, user, "设备", "绑定", f"将设备「{device.name}」绑定到班级「{classroom.name}」", school_id=school_id, school_name=school_name)
 
     try:
         db.commit()
@@ -249,7 +254,7 @@ def unbind_device(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    _, school_id = get_school_admin(current, db)
+    user, school_id = get_school_admin(current, db)
 
     binding = db.scalar(
         select(DeviceBinding)
@@ -264,7 +269,11 @@ def unbind_device(
     if binding is None:
         raise HTTPException(status_code=404, detail="本校未找到该设备的有效绑定")
 
+    device_name = binding.device.name if binding.device else str(binding.device_id)
+    classroom = db.get(Classroom, binding.classroom_id)
+    school_name = db.scalar(select(School.name).where(School.id == school_id))
     binding.unbound_at = datetime.now(timezone.utc)
+    record_audit(db, user, "设备", "解绑", f"解绑设备「{device_name}」与班级「{classroom.name if classroom else binding.classroom_id}」", school_id=school_id, school_name=school_name)
     db.commit()
 
     return {"status": "ok", "message": "设备已解除绑定"}

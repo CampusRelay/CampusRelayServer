@@ -289,6 +289,7 @@ class Message(Base):
     sender_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
+    sender_name: Mapped[str | None] = mapped_column(String(50))
     title: Mapped[str | None] = mapped_column(String(200))
     content: Mapped[str] = mapped_column(Text, nullable=False)
     message_type: Mapped[str] = mapped_column(
@@ -311,6 +312,23 @@ class Message(Base):
     sender: Mapped["User"] = relationship(back_populates="sent_messages")
     deliveries: Mapped[list["MessageDelivery"]] = relationship(
         back_populates="message", cascade="all, delete-orphan"
+    )
+
+
+class MessageSenderName(Base):
+    __tablename__ = "message_sender_names"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_message_sender_name_user_name"),
+        Index("ix_message_sender_names_user_last", "user_id", "last_used_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(50), nullable=False)
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 
@@ -495,6 +513,46 @@ class ClassroomJoinRequest(Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     review_note: Mapped[str | None] = mapped_column(String(200))
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_created_at", "created_at"),
+        Index("ix_audit_logs_school_created", "school_id", "created_at"),
+        Index("ix_audit_logs_category_created", "category", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    actor_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    school_id: Mapped[int | None] = mapped_column(Integer)
+    school_name: Mapped[str | None] = mapped_column(String(150))
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DeviceDiagnosticReport(Base):
+    __tablename__ = "device_diagnostic_reports"
+    __table_args__ = (
+        Index("ix_device_diagnostic_reports_reported_at", "reported_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    app_version: Mapped[str] = mapped_column(String(30), nullable=False, default="", server_default="")
+    log_text: Mapped[str] = mapped_column(Text, nullable=False)
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class SchoolRegistrationRequest(Base):

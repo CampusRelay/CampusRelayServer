@@ -10,6 +10,7 @@ from app.auth.dependencies import require_super_admin
 from app.auth.security import hash_password
 from app.database import get_db
 from app.models import PlatformAdmin, User
+from app.services.audit import record_audit
 
 router = APIRouter(prefix="/platform/admins", tags=["Server Administrators"])
 
@@ -89,6 +90,7 @@ def add_platform_admin(
             else:
                 admin_row.is_active = True
                 admin_row.is_super_admin = False
+            record_audit(db, _admin["user"], "服务器管理员", "添加", f"将已有账号「{existing.display_name}」（@{existing.username}）设为服务器管理员")
             db.commit()
             return {
                 "status": "ok",
@@ -111,6 +113,7 @@ def add_platform_admin(
         db.add(user)
         db.flush()
         db.add(PlatformAdmin(user_id=user.id, is_active=True, is_super_admin=False))
+        record_audit(db, _admin["user"], "服务器管理员", "添加", f"创建服务器管理员账号「{user.display_name}」（@{user.username}）")
         db.commit()
         db.refresh(user)
         return {
@@ -138,7 +141,9 @@ def remove_platform_admin(
         raise HTTPException(status_code=404, detail="服务器管理员不存在")
     if admin_row.is_super_admin or user_id == current["user"].id:
         raise HTTPException(status_code=400, detail="不能移除最高管理员")
+    target_user = db.get(User, user_id)
     admin_row.is_active = False
     admin_row.is_super_admin = False
+    record_audit(db, current["user"], "服务器管理员", "移除", f"移除服务器管理员「{(target_user.display_name if target_user else None) or user_id}」")
     db.commit()
     return {"status": "ok", "user_id": user_id, "message": "服务器管理员身份已移除"}

@@ -7,13 +7,23 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
-    Message, MessageDelivery, Device, DeviceBinding, Classroom,
-    SchoolMembership,
+    Message, MessageDelivery, MessageSenderName, Device, DeviceBinding, Classroom,
+    School, SchoolMembership,
 )
 from app.schemas.messages import MessageCreate
+from app.services.audit import record_audit
 from app.websocket.manager import notify_device
 
 router = APIRouter(tags=["Messages"])
+
+
+def sender_display_name(message: Message) -> str:
+    if message.sender_name:
+        return message.sender_name
+    sender = message.sender
+    if sender is None:
+        return "未知发送人"
+    return sender.display_name or sender.username
 
 
 def get_classroom_access(current, db, classroom_id):
@@ -49,6 +59,25 @@ def get_classroom_access(current, db, classroom_id):
     return classroom
 
 
+@router.get("/school/messages/sender-names")
+def list_message_sender_names(
+    current=Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    user = current["user"]
+    names = list(db.scalars(
+        select(MessageSenderName.name)
+        .where(MessageSenderName.user_id == user.id)
+        .order_by(MessageSenderName.last_used_at.desc(), MessageSenderName.id.desc())
+        .limit(30)
+    ).all())
+    return {
+        "status": "ok",
+        "default_name": names[0] if names else user.display_name,
+        "names": names,
+    }
+
+
 @router.post("/school/classrooms/{classroom_id}/messages", status_code=201)
 def send_classroom_message(
     classroom_id: int,
@@ -57,10 +86,12 @@ def send_classroom_message(
     db: Session = Depends(get_db),
 ):
     classroom = get_classroom_access(current, db, classroom_id)
+    sender_name = data.sender_name or current["user"].display_name or current["user"].username
 
     message = Message(
         classroom_id=classroom.id,
         sender_user_id=current["user"].id,
+        sender_name=sender_name,
         title=data.title,
         content=data.content,
         message_type=data.message_type,
@@ -69,6 +100,16 @@ def send_classroom_message(
     )
     db.add(message)
     db.flush()
+    history = db.scalar(
+        select(MessageSenderName).where(
+            MessageSenderName.user_id == current["user"].id,
+            MessageSenderName.name == sender_name,
+        ).with_for_update()
+    )
+    if history is None:
+        db.add(MessageSenderName(user_id=current["user"].id, name=sender_name))
+    else:
+        history.last_used_at = datetime.now(timezone.utc)
 
     device_ids = db.scalars(
         select(DeviceBinding.device_id)
@@ -87,6 +128,8 @@ def send_classroom_message(
             status="pending",
         ))
 
+    school_name = db.scalar(select(School.name).where(School.id == classroom.school_id))
+    record_audit(db, current["user"], "消息", "发送", f"向班级「{classroom.name}」发送消息「{message.title or '无标题'}」；发送人：{sender_name}", school_id=classroom.school_id, school_name=school_name)
     db.commit()
     db.refresh(message)
 
@@ -96,6 +139,7 @@ def send_classroom_message(
             "message_id": message.id,
             "classroom_id": classroom.id,
             "title": message.title,
+            "sender_name": message.sender_name,
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,
@@ -106,6 +150,7 @@ def send_classroom_message(
         "status": "ok",
         "message_id": message.id,
         "classroom_id": classroom_id,
+        "sender_name": message.sender_name,
         "delivery_count": len(device_ids),
         "message_status": message.status,
         "duration_seconds": message.duration_seconds,
@@ -139,6 +184,7 @@ def list_classroom_messages(
         result.append({
             "id": message.id,
             "title": message.title,
+            "sender_name": sender_display_name(message),
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,
@@ -210,6 +256,7 @@ def pull_device_messages(
             "delivery_id": delivery.id,
             "message_id": message.id,
             "title": message.title,
+            "sender_name": sender_display_name(message),
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,

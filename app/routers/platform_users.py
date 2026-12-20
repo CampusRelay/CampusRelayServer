@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import is_active_super_admin, require_platform_admin
 from app.database import get_db
 from app.models import PlatformAdmin, School, SchoolMembership, User
+from app.services.audit import record_audit
 
 router = APIRouter(prefix="/platform/users", tags=["Platform Users"])
 
@@ -132,6 +133,7 @@ def update_platform_user_status(
         if target_admin.is_super_admin:
             raise HTTPException(status_code=400, detail="不能停用最高管理员账号")
     user.status = data.status
+    record_audit(db, admin["user"], "账号", "启用" if user.status == "active" else "停用", f"{'启用' if user.status == 'active' else '停用'}账号「{user.display_name}」（@{user.username}）")
     db.commit()
     return {
         "status": "ok",

@@ -23,6 +23,7 @@ from app.schemas.school_registration import (
 from app.services.regions import get_region, region_list
 from app.services.turnstile import verify_turnstile
 
+from app.services.audit import record_audit
 router = APIRouter(tags=["School Registration"])
 
 def utc_now():
@@ -243,6 +244,7 @@ def approve_school_registration_request(
         row.school_id = school.id
         row.password_hash = None
         row.review_note = "服务器管理员批准"
+        record_audit(db, admin["user"], "审核", "通过", f"批准学校注册「{school.name}」，注册码 {school.code}", school_id=school.id, school_name=school.name)
         db.commit()
         return {
             "status": "ok",
@@ -280,5 +282,6 @@ def reject_school_registration_request(
     row.reviewed_at = utc_now()
     row.reviewed_by_user_id = admin["user"].id
     row.review_note = data.reason.strip() or "服务器管理员拒绝学校注册申请"
+    record_audit(db, admin["user"], "审核", "拒绝", f"拒绝学校注册「{row.school_name}」：{row.review_note}", school_id=row.school_id, school_name=row.school_name)
     db.commit()
     return {"status": "ok", "message": "学校注册申请已拒绝"}
