@@ -140,6 +140,18 @@ def test_device_binding_constraints_and_partial_index():
         "unbound_at IS NULL"
     )
 
+    classroom_index = next(
+        index
+        for index in table.indexes
+        if index.name == "uq_device_one_active_classroom_binding"
+    )
+
+    assert classroom_index.unique is True
+    assert classroom_index.columns.keys() == ["classroom_id"]
+    assert str(classroom_index.dialect_options["postgresql"]["where"]) == (
+        "unbound_at IS NULL"
+    )
+
 
 def test_expected_indexes_exist():
     expected = {

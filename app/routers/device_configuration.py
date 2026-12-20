@@ -123,6 +123,16 @@ def update_device_configuration(
         )
         db.add(classroom)
         db.flush()
+    occupied = db.scalar(
+        select(DeviceBinding.id).where(
+            DeviceBinding.classroom_id == classroom.id,
+            DeviceBinding.unbound_at.is_(None),
+            DeviceBinding.device_id != device.id,
+        ).limit(1)
+    )
+    if occupied is not None:
+        raise HTTPException(status_code=409, detail="该班级已被占用")
+
     binding = db.scalar(
         select(DeviceBinding).where(
             DeviceBinding.device_id == device.id,
@@ -136,7 +146,9 @@ def update_device_configuration(
         db.add(DeviceBinding(device_id=device.id, classroom_id=classroom.id, bound_by_user_id=None))
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="保存班级配置时发生冲突，请重试")
+        if "uq_device_one_active_classroom_binding" in str(error.orig):
+            raise HTTPException(status_code=409, detail="该班级已被占用") from error
+        raise HTTPException(status_code=409, detail="保存班级配置时发生冲突，请重试") from error
     return _configuration_response(device.id, db)

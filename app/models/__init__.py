@@ -242,6 +242,13 @@ class DeviceBinding(Base):
             sqlite_where=text("unbound_at IS NULL"),
             postgresql_where=text("unbound_at IS NULL"),
         ),
+        Index(
+            "uq_device_one_active_classroom_binding",
+            "classroom_id",
+            unique=True,
+            sqlite_where=text("unbound_at IS NULL"),
+            postgresql_where=text("unbound_at IS NULL"),
+        ),
         Index("ix_device_bindings_classroom_id", "classroom_id"),
     )
 

@@ -50,7 +50,7 @@ def get_school_classroom(db, classroom_id, school_id):
             Classroom.id == classroom_id,
             Classroom.school_id == school_id,
             Classroom.status == "active",
-        )
+        ).with_for_update()
     )
     if classroom is None:
         raise HTTPException(status_code=404, detail="班级不存在或已停用")
@@ -140,6 +140,15 @@ def register_device(
 
     get_school_classroom(db, data.classroom_id, school_id)
 
+    occupied = db.scalar(
+        select(DeviceBinding.id).where(
+            DeviceBinding.classroom_id == data.classroom_id,
+            DeviceBinding.unbound_at.is_(None),
+        ).limit(1)
+    )
+    if occupied is not None:
+        raise HTTPException(status_code=409, detail="该班级已被占用")
+
     existing = db.scalar(
         select(Device).where(Device.serial_number == data.serial_number)
     )
@@ -172,9 +181,11 @@ def register_device(
             "serial_number": device.serial_number,
             "classroom_id": data.classroom_id,
         }
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="设备序列号已存在或绑定冲突")
+        if "uq_device_one_active_classroom_binding" in str(error.orig):
+            raise HTTPException(status_code=409, detail="该班级已被占用") from error
+        raise HTTPException(status_code=409, detail="设备序列号已存在或绑定冲突") from error
 
 
 @router.post("/school/devices/{device_id}/bind")
@@ -203,6 +214,15 @@ def bind_device(
     if active_binding is not None:
         raise HTTPException(status_code=409, detail="设备已经绑定班级")
 
+    occupied = db.scalar(
+        select(DeviceBinding.id).where(
+            DeviceBinding.classroom_id == data.classroom_id,
+            DeviceBinding.unbound_at.is_(None),
+        ).limit(1)
+    )
+    if occupied is not None:
+        raise HTTPException(status_code=409, detail="该班级已被占用")
+
     db.add(
         DeviceBinding(
             device_id=device_id,
@@ -214,9 +234,11 @@ def bind_device(
 
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="设备绑定冲突")
+        if "uq_device_one_active_classroom_binding" in str(error.orig):
+            raise HTTPException(status_code=409, detail="该班级已被占用") from error
+        raise HTTPException(status_code=409, detail="设备绑定冲突") from error
 
     return {"status": "ok", "device_id": device_id, "classroom_id": data.classroom_id}
 
