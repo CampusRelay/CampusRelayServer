@@ -73,6 +73,24 @@ jobs:
           EOF
           chmod 600 ~/.ssh/config
 
+      - name: Inspect download server layout
+        run: |
+          ssh -o ConnectTimeout=30 ssh.orlyn.top 'bash -s' <<'EOS'
+          set -e
+          echo '===APP ROOT==='
+          ls -la /opt/campus-relay
+          echo '===PROCESSES==='
+          ps -eo pid,args | grep -E 'cloudflared|nginx' | grep -v grep | sed -E 's/(--token|TUNNEL_TOKEN=)[^ ]+/\1 REDACTED/g' || true
+          echo '===SERVICES==='
+          systemctl list-units --type=service --all --no-pager | grep -Ei 'cloudflare|campusrelay|nginx' || true
+          echo '===CLOUDFLARED FILES==='
+          sudo -n find /etc /opt /home/user -maxdepth 5 \( -iname '*cloudflared*' -o -iname 'config.yml' -o -iname 'config.yaml' \) -not -path '*/.cache/*' -not -path '*/node_modules/*' -not -path '*/.nuget/*' 2>/dev/null | head -80
+          echo '===NGINX FILES==='
+          sudo -n ls -la /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || true
+          echo '===NGINX HOST NAMES==='
+          sudo -n grep -RInE 'server_name|root |proxy_pass' /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | head -100 || true
+          EOS
+
       - name: Upload Web archive
         run: |
           scp -q /tmp/campusrelay-web.tar.gz "ssh.orlyn.top:/tmp/campusrelay-web-${GITHUB_SHA}.tar.gz"
