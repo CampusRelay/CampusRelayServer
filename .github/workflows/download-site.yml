@@ -98,10 +98,10 @@ jobs:
         run: |
           set -euo pipefail
           sleep 6
-          curl -fsS --max-time 20 --retry 12 --retry-delay 3 "https://download.orlyn.top/?v=${GITHUB_SHA}" -o /tmp/download-page.html
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors "https://download.orlyn.top/?v=${GITHUB_SHA}" -o /tmp/download-page.html
           grep -q 'CampusRelay' /tmp/download-page.html
-          grep -q 'download-center' /tmp/download-page.html
-          curl -fsS --max-time 20 --retry 12 --retry-delay 3 "https://download.orlyn.top/releases.json" -o /tmp/download-manifest.json
+          grep -q 'CampusRelay 校讯桥 · 下载中心' /tmp/download-page.html
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors "https://download.orlyn.top/releases.json" -o /tmp/download-manifest.json
           python3 - <<'PY'
           import hashlib, json, shutil, urllib.request
           m = json.load(open('/tmp/download-manifest.json'))['latest']
