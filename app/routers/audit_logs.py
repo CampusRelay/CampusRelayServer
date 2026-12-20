@@ -9,7 +9,7 @@ from app.models import AuditLog, SchoolMembership
 router = APIRouter(tags=["Audit Logs"])
 
 
-@router.get("/audit-logs")
+@router.get("/api/audit-logs")
 def list_audit_logs(
     query: str = Query(default="", max_length=100),
     category: str = Query(default="", max_length=30),

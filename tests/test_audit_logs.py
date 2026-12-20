@@ -49,7 +49,7 @@ def test_audit_logs_record_admin_actions_and_are_scoped_to_school(db_session, cl
     )
     assert other.status_code == 201, other.text
 
-    listed = client.get("/audit-logs")
+    listed = client.get("/api/audit-logs")
     assert listed.status_code == 200, listed.text
     logs = listed.json()["logs"]
     assert any(
@@ -66,7 +66,7 @@ def test_audit_logs_record_admin_actions_and_are_scoped_to_school(db_session, cl
         and "name" in log["detail"]
         for log in logs
     )
-    filtered = client.get("/audit-logs?category=学校&query=另一所学校").json()["logs"]
+    filtered = client.get("/api/audit-logs?category=学校&query=另一所学校").json()["logs"]
     assert filtered and all(
         "另一所学校" in log["detail"] or "另一所学校" in (log["school_name"] or "")
         for log in filtered
@@ -97,9 +97,9 @@ def test_audit_logs_record_admin_actions_and_are_scoped_to_school(db_session, cl
     db_session.commit()
     client.post("/auth/logout")
     login(client, "audit_owner")
-    own_logs = client.get("/audit-logs").json()["logs"]
+    own_logs = client.get("/api/audit-logs").json()["logs"]
     assert own_logs and all(log["school_id"] == school_id for log in own_logs)
     assert any("审计测试学校" in log["detail"] for log in own_logs)
     client.post("/auth/logout")
     login(client, "audit_teacher")
-    assert client.get("/audit-logs").status_code == 403
+    assert client.get("/api/audit-logs").status_code == 403
