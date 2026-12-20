@@ -1,0 +1,124 @@
+name: Deploy Download Site
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campusrelay-download-site
+  cancel-in-progress: false
+
+jobs:
+  deploy-download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out deployment scripts
+        uses: actions/checkout@v7
+
+      - name: Download latest CampusRelayClient release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/CampusRelay/CampusRelayClient/releases/latest --jq .tag_name)"
+          published="$(gh api repos/CampusRelay/CampusRelayClient/releases/latest --jq .published_at)"
+          test -n "$tag"
+          echo "CLIENT_TAG=$tag" >> "$GITHUB_ENV"
+          echo "CLIENT_PUBLISHED=$published" >> "$GITHUB_ENV"
+          rm -rf /tmp/client-release
+          mkdir -p /tmp/client-release
+          gh release download "$tag" -R CampusRelay/CampusRelayClient -p '*-win-x64.zip' -D /tmp/client-release
+          ls -lh /tmp/client-release
+
+      - name: Build download manifest and site archive
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, shutil
+          from pathlib import Path
+          zips = list(Path('/tmp/client-release').glob('*-win-x64.zip'))
+          if len(zips) != 1:
+              raise SystemExit(f'expected one client zip, found {len(zips)}')
+          zip_path = zips[0]
+          tag = os.environ['CLIENT_TAG']
+          published = os.environ.get('CLIENT_PUBLISHED') or datetime.datetime.now(datetime.timezone.utc).isoformat()
+          sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          files_dir = Path('download-site/files')
+          files_dir.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(zip_path, files_dir / zip_path.name)
+          manifest = {
+              'generated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'latest': {
+                  'version': tag.lstrip('v'),
+                  'tag': tag,
+                  'file': '/files/' + zip_path.name,
+                  'filename': zip_path.name,
+                  'size': zip_path.stat().st_size,
+                  'sha256': sha,
+                  'github_url': f'https://github.com/CampusRelay/CampusRelayClient/releases/download/{tag}/{zip_path.name}',
+                  'published_at': published,
+                  'platform': 'Windows x64',
+              },
+          }
+          Path('download-site/releases.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+          print(json.dumps(manifest['latest'], ensure_ascii=False))
+          PY
+          tar -C download-site -czf /tmp/campusrelay-download-site.tar.gz .
+          ls -lh /tmp/campusrelay-download-site.tar.gz
+
+      - name: Install deployment tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rsync
+          curl -L --fail --silent --show-error --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cat > ~/.ssh/config <<'EOF'
+          Host ssh.orlyn.top
+            User user
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            ProxyCommand cloudflared access ssh --hostname %h 2>/dev/null
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Upload download site archive
+        run: |
+          scp -q /tmp/campusrelay-download-site.tar.gz "ssh.orlyn.top:/tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz"
+
+      - name: Activate download site
+        run: |
+          ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz" < deploy/activate-download.sh
+
+      - name: Verify download site and asset SHA-256
+        run: |
+          set -euo pipefail
+          sleep 6
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 "https://download.orlyn.top/?v=${GITHUB_SHA}" -o /tmp/download-page.html
+          grep -q 'CampusRelay' /tmp/download-page.html
+          grep -q 'download-center' /tmp/download-page.html
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 "https://download.orlyn.top/releases.json" -o /tmp/download-manifest.json
+          python3 - <<'PY'
+          import hashlib, json, shutil, urllib.request
+          m = json.load(open('/tmp/download-manifest.json'))['latest']
+          assert m['version'] and m['file'].startswith('/files/') and len(m['sha256']) == 64
+          url = 'https://download.orlyn.top' + m['file']
+          with urllib.request.urlopen(url, timeout=180) as response, open('/tmp/download-check.zip', 'wb') as out:
+              shutil.copyfileobj(response, out)
+          digest = hashlib.sha256(open('/tmp/download-check.zip', 'rb').read()).hexdigest()
+          assert digest == m['sha256'], (digest, m['sha256'])
+          print('Download site verified', m['version'], len(open('/tmp/download-check.zip','rb').read()))
+          PY

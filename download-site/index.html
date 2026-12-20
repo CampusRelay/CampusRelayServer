@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#5969dc" />
+  <meta name="description" content="CampusRelay 校讯桥教室端客户端官方下载中心：Windows x64 安装包、版本信息、SHA-256 校验与多线路下载。" />
+  <title>CampusRelay 校讯桥 · 下载中心</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f6ff;
+      --surface: rgba(255, 255, 255, .86);
+      --surface-solid: #ffffff;
+      --text: #17233b;
+      --muted: #66758d;
+      --line: rgba(89, 105, 220, .15);
+      --primary: #5265e6;
+      --primary-deep: #3c50ce;
+      --primary-soft: #eef1ff;
+      --mint: #159c79;
+      --mint-soft: #e7f8f1;
+      --shadow: 0 24px 70px rgba(42, 58, 142, .17);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b111b;
+      --surface: rgba(20, 30, 46, .86);
+      --surface-solid: #172234;
+      --text: #e8effb;
+      --muted: #98a9c0;
+      --line: rgba(153, 177, 235, .18);
+      --primary: #8996ff;
+      --primary-deep: #b1baff;
+      --primary-soft: #1c2946;
+      --mint: #68d6ad;
+      --mint-soft: #12332a;
+      --shadow: 0 24px 70px rgba(0, 0, 0, .38);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(900px 500px at 88% -5%, rgba(94, 119, 255, .24), transparent 65%),
+        radial-gradient(700px 450px at -5% 32%, rgba(34, 183, 148, .13), transparent 65%),
+        var(--bg);
+      font-family: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+    .wrap { width: min(1160px, calc(100% - 40px)); margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 26px 0; }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+    .brand-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: #fff; background: linear-gradient(145deg, #6a7bf0, #3f55d8); font-size: 24px; font-weight: 800; box-shadow: 0 8px 20px rgba(82, 101, 230, .3); }
+    .brand strong { display: block; font-size: 19px; letter-spacing: -.02em; }
+    .brand small { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; }
+    nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 20px; color: var(--muted); font-size: 13px; }
+    nav a { text-decoration: none; }
+    nav a:hover { color: var(--primary); }
+    main { padding: 22px 0 52px; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(330px, .85fr); gap: 34px; align-items: center; }
+    .eyebrow { color: var(--primary); font-size: 12px; font-weight: 800; letter-spacing: .12em; }
+    h1 { margin: 13px 0 10px; font-size: clamp(38px, 5.3vw, 66px); line-height: 1.12; letter-spacing: -.045em; }
+    h1 em { color: var(--primary); font-style: normal; }
+    .lead { max-width: 620px; margin: 0; color: var(--muted); font-size: 16px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 23px; }
+    .badge { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface); font-size: 12px; }
+    .badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); }
+    .download-card { padding: 28px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow); backdrop-filter: blur(15px); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .card-top span { color: var(--muted); font-size: 12px; }
+    .version { padding: 5px 10px; border-radius: 8px; color: var(--primary) !important; background: var(--primary-soft); font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+    .download-card h2 { margin: 14px 0 2px; font-size: 25px; letter-spacing: -.03em; }
+    .download-card .sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+    .download-button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-radius: 14px; color: #fff; background: linear-gradient(130deg, #6475ec, #4258d8); box-shadow: 0 12px 28px rgba(66, 88, 216, .3); font-size: 15px; font-weight: 700; text-decoration: none; }
+    .download-button:hover { filter: brightness(1.06); }
+    .download-button small { display: block; margin-top: 2px; opacity: .8; font-weight: 400; font-size: 11px; }
+    .download-button .arrow { font-size: 27px; line-height: 1; }
+    .secondary { display: block; margin-top: 9px; color: var(--muted); text-align: center; font-size: 12px; text-decoration: none; }
+    .secondary:hover { color: var(--primary); }
+    .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
+    .meta div span { display: block; color: var(--muted); font-size: 10px; }
+    .meta div strong { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; }
+    .sha-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .sha-row code { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font: 10px/1.5 ui-monospace, Consolas, monospace; }
+    .copy { flex-shrink: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: transparent; cursor: pointer; font-size: 10px; }
+    .copy:hover { color: var(--primary); border-color: var(--primary); }
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 38px; }
+    .feature { padding: 21px 22px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); }
+    .feature b { display: block; color: var(--primary); font-size: 12px; }
+    .feature h3 { margin: 8px 0 4px; font-size: 16px; }
+    .feature p { margin: 0; color: var(--muted); font-size: 12px; }
+    .section { margin-top: 48px; }
+    .section-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 15px; }
+    .section h2 { margin: 0; font-size: 22px; letter-spacing: -.025em; }
+    .section-head p { margin: 0; color: var(--muted); font-size: 12px; }
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; list-style: none; margin: 0; padding: 0; }
+    .steps li { padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .steps small { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-bottom: 7px; border-radius: 50%; color: #fff; background: var(--primary); font-size: 11px; font-weight: 700; }
+    .steps strong { display: block; font-size: 13px; }
+    .steps span { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .mirrors { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+    .mirror { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 15px 18px; border-top: 1px solid var(--line); text-decoration: none; }
+    .mirror:first-child { border-top: 0; }
+    .mirror:hover { background: var(--primary-soft); }
+    .mirror strong { display: block; font-size: 13px; }
+    .mirror small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .mirror .tag { flex-shrink: 0; padding: 4px 8px; border-radius: 6px; color: var(--mint); background: var(--mint-soft); font-size: 10px; }
+    .mirror .ext { flex-shrink: 0; color: var(--primary); font-size: 12px; }
+    .note { margin: 13px 0 0; color: var(--muted); font-size: 11px; }
+    footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 27px 0 34px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+    footer a { margin-left: 16px; text-decoration: none; }
+    footer a:hover { color: var(--primary); }
+    .copied { color: var(--mint) !important; border-color: var(--mint) !important; }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; gap: 23px; }
+      .download-card { max-width: 620px; }
+      .steps { grid-template-columns: repeat(2, 1fr); }
+      .features { grid-template-columns: 1fr; }
+      nav { display: none; }
+    }
+    @media (max-width: 520px) {
+      .wrap { width: min(100% - 28px, 1160px); }
+      .download-card { padding: 21px; }
+      .steps { grid-template-columns: 1fr; }
+      .meta { grid-template-columns: 1fr 1fr; }
+      footer { display: block; }
+      footer a { margin: 0 13px 0 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./" aria-label="CampusRelay 校讯桥下载中心">
+        <span class="brand-mark">C</span>
+        <span><strong>CampusRelay</strong><small>校讯桥 · 下载中心</small></span>
+      </a>
+      <nav aria-label="主导航">
+        <a href="#download">下载教室端</a>
+        <a href="#guide">安装步骤</a>
+        <a href="#mirrors">下载线路</a>
+        <a href="https://cr.orlyn.top" target="_blank" rel="noopener">网页端 ↗</a>
+        <a href="https://github.com/CampusRelay" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" id="download">
+        <div>
+          <div class="eyebrow">CAMPUSRELAY · DOWNLOAD CENTER</div>
+          <h1>让教室里的每一条通知，<br><em>准时抵达。</em></h1>
+          <p class="lead">校讯桥教室端客户端：安装后选择学校与班级即可接收通知。电脑端自动更新、多线路下载、诊断日志已全部就绪。</p>
+          <div class="badges">
+            <span class="badge"><i></i> Windows 10 / 11 · x64</span>
+            <span class="badge">免安装 · 解压即用</span>
+            <span class="badge">自带 .NET 8 运行环境</span>
+          </div>
+        </div>
+        <article class="download-card" aria-label="最新版下载">
+          <div class="card-top"><span>教室端 · 最新版本</span><span class="version" id="versionBadge">v1.1.0</span></div>
+          <h2>CampusRelay 教室端</h2>
+          <p class="sub">下载完整 ZIP，解压整个文件夹后运行 <strong>CampusRelayClient.App.exe</strong></p>
+          <a class="download-button" id="downloadLink" href="./files/CampusRelayClient-v1.1.0-win-x64.zip" download>
+            <span>下载 Windows x64 客户端<small id="sizeText">约 70 MB · 解压后直接运行</small></span>
+            <span class="arrow">↓</span>
+          </a>
+          <a class="secondary" id="githubLink" href="https://github.com/CampusRelay/CampusRelayClient/releases/latest" target="_blank" rel="noopener">从 GitHub 官方 Release 下载 ↗</a>
+          <div class="meta">
+            <div><span>版本</span><strong id="metaVersion">v1.1.0</strong></div>
+            <div><span>平台</span><strong>Windows x64</strong></div>
+            <div><span>发布时间</span><strong id="publishedText">2026-12-20</strong></div>
+            <div><span>文件大小</span><strong id="sizeMeta">70 MB</strong></div>
+          </div>
+          <div class="sha-row"><code id="shaText">SHA-256 加载中…</code><button class="copy" id="copySha" type="button">复制校验值</button></div>
+        </article>
+      </section>
+
+      <section class="features" aria-label="客户端特性">
+        <article class="feature"><b>01 / AUTO UPDATE</b><h3>多线路自动更新</h3><p>自动选择最快的下载线路；本站直链、GitHub 与多个镜像，下载失败自动切换。</p></article>
+        <article class="feature"><b>02 / NOTICE</b><h3>分级通知，醒目抵达</h3><p>支持普通、重要、紧急通知；标题显示发送人名称，正文完整清晰呈现。</p></article>
+        <article class="feature"><b>03 / DIAGNOSTICS</b><h3>运行日志与诊断</h3><p>连接、配置与异常日志自动上报，管理员可在网页端查看学校设备状态。</p></article>
+      </section>
+
+      <section class="section" id="guide">
+        <div class="section-head"><h2>四项准备，开始接收通知</h2><p>首次使用约 2 分钟</p></div>
+        <ol class="steps">
+          <li><small>1</small><strong>下载并解压</strong><span>把整个 ZIP 文件夹解压到电脑。</span></li>
+          <li><small>2</small><strong>运行客户端</strong><span>双击 CampusRelayClient.App.exe。</span></li>
+          <li><small>3</small><strong>填写服务器</strong><span>默认 cr.orlyn.top，连接即可自动注册设备。</span></li>
+          <li><small>4</small><strong>提交学校和班级</strong><span>选择学校、输入学校密码与班级名称，保存后即可接收。</span></li>
+        </ol>
+      </section>
+
+      <section class="section" id="mirrors">
+        <div class="section-head"><h2>下载线路</h2><p>客户端自动更新会测速优选；也可手动选择线路</p></div>
+        <div class="mirrors" id="mirrorList" aria-label="下载镜像线路"></div>
+        <p class="note">第三方镜像仅用于加速 GitHub Release 文件下载，可用性由第三方提供；若某条线路不可用，客户端会自动切换。建议收藏本站地址：<strong>download.orlyn.top</strong>。</p>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 CampusRelay 校讯桥 · 面向每一间教室的通知终端</span>
+      <span><a href="https://cr.orlyn.top">教师与管理员入口 ↗</a><a href="https://github.com/CampusRelay/CampusRelayClient/releases" target="_blank" rel="noopener">历史版本 ↗</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var initial = {
+        version: "1.1.0", tag: "v1.1.0", file: "/files/CampusRelayClient-v1.1.0-win-x64.zip",
+        size: 70084766, sha256: "bf590e1775f0f8e6e8d3d1c726aa151aabcd97d13ee4eae98cc88c72c69b5a47",
+        github_url: "https://github.com/CampusRelay/CampusRelayClient/releases/download/v1.1.0/CampusRelayClient-v1.1.0-win-x64.zip",
+        published_at: "2026-12-20T03:30:00Z"
+      };
+      var manifest = { latest: initial };
+      var mirrors = ["https://gh-proxy.com/", "https://gh.ddlc.top/", "https://gh-proxy.org/", "https://ghfile.geekertao.top/"];
+      function applyTheme() {
+        var hour = new Date().getHours();
+        document.documentElement.dataset.theme = hour >= 7 && hour < 17 ? "light" : "dark";
+        document.documentElement.style.colorScheme = document.documentElement.dataset.theme;
+      }
+      function formatSize(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return "未知大小";
+        return (bytes / 1024 / 1024).toFixed(1) + " MB";
+      }
+      function render() {
+        var latest = manifest.latest;
+        var version = "v" + String(latest.version).replace(/^v/, "");
+        document.getElementById("versionBadge").textContent = version;
+        document.getElementById("metaVersion").textContent = version;
+        document.getElementById("downloadLink").href = latest.file;
+        document.getElementById("sizeText").textContent = formatSize(latest.size) + " · 解压后直接运行";
+        document.getElementById("sizeMeta").textContent = formatSize(latest.size);
+        document.getElementById("shaText").textContent = latest.sha256 || "SHA-256 暂不可用";
+        document.getElementById("githubLink").href = latest.github_url || "https://github.com/CampusRelay/CampusRelayClient/releases/latest";
+        var date = new Date(latest.published_at);
+        document.getElementById("publishedText").textContent = isNaN(date.getTime()) ? "最近发布" : date.toLocaleDateString("zh-CN");
+        renderMirrors(latest);
+      }
+      function renderMirrors(latest) {
+        var items = [{ name: "本站直链", note: "download.orlyn.top · 推荐（最快）", url: latest.file, tag: "推荐" }];
+        if (latest.github_url) {
+          items.push({ name: "GitHub 官方", note: "github.com/CampusRelay/CampusRelayClient", url: latest.github_url, tag: "官方" });
+          mirrors.forEach(function (prefix) {
+            items.push({ name: new URL(prefix).host, note: "GitHub Release 加速镜像", url: prefix + latest.github_url, tag: "镜像" });
+          });
+        }
+        var box = document.getElementById("mirrorList");
+        box.textContent = "";
+        items.forEach(function (item) {
+          var a = document.createElement("a");
+          a.className = "mirror";
+          a.href = item.url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          var left = document.createElement("span");
+          var strong = document.createElement("strong");
+          strong.textContent = item.name;
+          var small = document.createElement("small");
+          small.textContent = item.note;
+          left.appendChild(strong); left.appendChild(small);
+          var tag = document.createElement("span");
+          tag.className = item.tag === "推荐" ? "tag" : "ext";
+          tag.textContent = item.tag + " ↗";
+          a.appendChild(left); a.appendChild(tag); box.appendChild(a);
+        });
+      }
+      document.getElementById("copySha").addEventListener("click", function (event) {
+        var button = event.currentTarget;
+        var sha = manifest.latest.sha256 || "";
+        navigator.clipboard.writeText(sha).then(function () {
+          button.textContent = "已复制"; button.classList.add("copied");
+          setTimeout(function () { button.textContent = "复制校验值"; button.classList.remove("copied"); }, 1800);
+        }).catch(function () {});
+      });
+      applyTheme(); setInterval(applyTheme, 30000); render();
+      fetch("./releases.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (data) { if (data && data.latest) { manifest = data; render(); } }).catch(function () {});
+    })();
+  </script>
+</body>
+</html>

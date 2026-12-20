@@ -1,0 +1,14 @@
+{
+  "generated_at": "2026-12-20T03:30:00Z",
+  "latest": {
+    "version": "1.1.0",
+    "tag": "v1.1.0",
+    "file": "/files/CampusRelayClient-v1.1.0-win-x64.zip",
+    "filename": "CampusRelayClient-v1.1.0-win-x64.zip",
+    "size": 70084766,
+    "sha256": "bf590e1775f0f8e6e8d3d1c726aa151aabcd97d13ee4eae98cc88c72c69b5a47",
+    "github_url": "https://github.com/CampusRelay/CampusRelayClient/releases/download/v1.1.0/CampusRelayClient-v1.1.0-win-x64.zip",
+    "published_at": "2026-12-20T03:30:00Z",
+    "platform": "Windows x64"
+  }
+}

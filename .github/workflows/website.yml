@@ -73,23 +73,6 @@ jobs:
           EOF
           chmod 600 ~/.ssh/config
 
-      - name: Inspect download server layout
-        run: |
-          ssh -o ConnectTimeout=30 ssh.orlyn.top 'bash -s' <<'EOS'
-          set -e
-          echo '===CLOUDFLARED_CONFIG==='
-          sudo -n cat /etc/cloudflared/config.yml
-          echo '===NGINX_CAMPUS==='
-          sudo -n cat /etc/nginx/sites-available/campus-relay
-          echo '===NGINX_ORLYN==='
-          sudo -n cat /etc/nginx/sites-available/orlyn
-          echo '===SUDO_CHECK==='
-          sudo -n true && echo sudo_ok
-          echo '===WWW_ROOTS==='
-          ls -ld /var/www /var/www/filehub 2>/dev/null || true
-          df -h / | tail -1
-          EOS
-
       - name: Upload Web archive
         run: |
           scp -q /tmp/campusrelay-web.tar.gz "ssh.orlyn.top:/tmp/campusrelay-web-${GITHUB_SHA}.tar.gz"
