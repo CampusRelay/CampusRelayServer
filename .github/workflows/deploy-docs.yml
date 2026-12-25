@@ -73,7 +73,14 @@ jobs:
       - name: Download bundle on server
         run: |
           set -euo pipefail
-          ssh -o ConnectTimeout=30 ssh.orlyn.top "curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz https://github.com/CampusRelay/CampusRelayDocs/releases/download/docs-build-${GITHUB_SHA}/campusrelay-docs-${GITHUB_SHA}.tar.gz && test -s /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+          URL="https://github.com/CampusRelay/CampusRelayDocs/releases/download/docs-build-${GITHUB_SHA}/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+          ok=0
+          for prefix in "https://gh-proxy.com/" "https://gh-proxy.org/" "https://gh.ddlc.top/" "https://ghfile.geekertao.top/" ""; do
+            echo "downloading docs bundle via ${prefix:-GitHub official}"
+            if ssh -o ConnectTimeout=30 ssh.orlyn.top "curl -fL --connect-timeout 15 --max-time 240 --speed-time 20 --speed-limit 20000 -o /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz '${prefix}${URL}'"; then ok=1; break; fi
+            echo "source failed, trying next"
+          done
+          test "$ok" = 1
       - name: Write docs runtime environment
         env:
           DOCS_ADMIN_PASSWORD: ${{ secrets.DOCS_ADMIN_PASSWORD }}
