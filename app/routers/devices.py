@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models import Device, DeviceBinding, Classroom, School, SchoolMembership
 from app.schemas.devices import DeviceCreate, DeviceBind
 from app.services.audit import record_audit
-from app.websocket.manager import is_device_online
+from app.websocket.manager import close_device, is_device_online
 
 router = APIRouter(tags=["School Devices"])
 
@@ -78,6 +78,7 @@ def list_devices(
         .where(
             Classroom.school_id == school_id,
             DeviceBinding.unbound_at.is_(None),
+            Device.status != "deleted",
         )
         .order_by(Device.created_at.desc())
     ).all()
@@ -108,6 +109,7 @@ def list_devices(
         select(Device)
         .where(
             Device.id.in_(school_device_ids),
+            Device.status != "deleted",
             ~Device.bindings.any(DeviceBinding.unbound_at.is_(None)),
         )
         .order_by(Device.created_at.desc())
@@ -277,3 +279,37 @@ def unbind_device(
     db.commit()
 
     return {"status": "ok", "message": "设备已解除绑定"}
+
+@router.delete("/school/devices/{device_id}")
+def delete_device(
+    device_id: int,
+    current=Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    user, school_id = get_school_admin(current, db)
+    device = db.get(Device, device_id)
+    if device is None or device.status == "deleted":
+        raise HTTPException(status_code=404, detail="设备不存在")
+    school_link = db.scalar(
+        select(DeviceBinding.id)
+        .join(Classroom, Classroom.id == DeviceBinding.classroom_id)
+        .where(DeviceBinding.device_id == device_id, Classroom.school_id == school_id)
+        .limit(1)
+    )
+    if school_link is None:
+        raise HTTPException(status_code=404, detail="本校未找到该设备")
+    now = datetime.now(timezone.utc)
+    bindings = db.scalars(
+        select(DeviceBinding).where(
+            DeviceBinding.device_id == device_id,
+            DeviceBinding.unbound_at.is_(None),
+        )
+    ).all()
+    for binding in bindings:
+        binding.unbound_at = now
+    device.status = "deleted"
+    school_name = db.scalar(select(School.name).where(School.id == school_id))
+    record_audit(db, user, "设备", "删除", f"删除设备「{device.name}」", school_id=school_id, school_name=school_name)
+    db.commit()
+    close_device(device_id, reason="设备已删除")
+    return {"status": "ok", "message": "设备已删除"}

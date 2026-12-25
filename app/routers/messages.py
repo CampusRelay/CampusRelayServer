@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func
@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
 from app.models import (
-    Message, MessageDelivery, MessageSenderName, Device, DeviceBinding, Classroom,
+    Message, MessageDelivery, MessageSenderName, MessageUserPreference, Device, DeviceBinding, Classroom,
     School, SchoolMembership,
 )
 from app.schemas.messages import MessageCreate
@@ -71,10 +71,20 @@ def list_message_sender_names(
         .order_by(MessageSenderName.last_used_at.desc(), MessageSenderName.id.desc())
         .limit(30)
     ).all())
+    school_id = current["session"].active_school_id
+    last_classroom_id = None
+    if school_id is not None:
+        last_classroom_id = db.scalar(
+            select(MessageUserPreference.last_classroom_id).where(
+                MessageUserPreference.user_id == user.id,
+                MessageUserPreference.school_id == school_id,
+            )
+        )
     return {
         "status": "ok",
         "default_name": names[0] if names else user.display_name,
         "names": names,
+        "last_classroom_id": last_classroom_id,
     }
 
 
@@ -86,8 +96,20 @@ def send_classroom_message(
     db: Session = Depends(get_db),
 ):
     classroom = get_classroom_access(current, db, classroom_id)
+    if data.requires_confirmation and data.message_type not in ("notice", "reminder"):
+        raise HTTPException(status_code=422, detail="仅重要通知和紧急通知可以要求客户端确认收到")
     sender_name = data.sender_name or current["user"].display_name or current["user"].username
 
+    preference = db.scalar(
+        select(MessageUserPreference).where(
+            MessageUserPreference.user_id == current["user"].id,
+            MessageUserPreference.school_id == classroom.school_id,
+        )
+    )
+    if preference is None:
+        db.add(MessageUserPreference(user_id=current["user"].id, school_id=classroom.school_id, last_classroom_id=classroom.id))
+    else:
+        preference.last_classroom_id = classroom.id
     message = Message(
         classroom_id=classroom.id,
         sender_user_id=current["user"].id,
@@ -96,6 +118,7 @@ def send_classroom_message(
         content=data.content,
         message_type=data.message_type,
         duration_seconds=data.duration_seconds,
+        requires_confirmation=data.requires_confirmation,
         status="queued",
     )
     db.add(message)
@@ -143,6 +166,7 @@ def send_classroom_message(
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,
+            "requires_confirmation": message.requires_confirmation,
             "created_at": message.created_at.isoformat() if message.created_at else None,
         })
 
@@ -181,6 +205,12 @@ def list_classroom_messages(
             .where(MessageDelivery.message_id == message.id)
             .group_by(MessageDelivery.status)
         ).all()
+        confirmed_count = db.scalar(
+            select(func.count(MessageDelivery.id)).where(
+                MessageDelivery.message_id == message.id,
+                MessageDelivery.confirmed_at.is_not(None),
+            )
+        ) or 0
         result.append({
             "id": message.id,
             "title": message.title,
@@ -188,6 +218,8 @@ def list_classroom_messages(
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,
+            "requires_confirmation": message.requires_confirmation,
+            "confirmed_count": confirmed_count,
             "status": message.status,
             "created_at": message.created_at,
             "deliveries": {status: count for status, count in counts},
@@ -260,6 +292,7 @@ def pull_device_messages(
             "content": message.content,
             "message_type": message.message_type,
             "duration_seconds": message.duration_seconds,
+            "requires_confirmation": message.requires_confirmation,
             "created_at": message.created_at,
         })
 
@@ -295,4 +328,44 @@ def acknowledge_device_message(
         "message_id": message_id,
         "delivery_status": delivery.status,
         "acknowledged_at": delivery.acknowledged_at,
+    }
+
+
+@router.post("/devices/{device_id}/messages/{message_id}/confirm")
+def confirm_device_message(
+    device_id: int,
+    message_id: int,
+    serial_number: str = Query(min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    authenticate_device(device_id, serial_number, db)
+    delivery = db.scalar(
+        select(MessageDelivery).where(
+            MessageDelivery.device_id == device_id,
+            MessageDelivery.message_id == message_id,
+        )
+    )
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="投递记录不存在")
+    message = db.get(Message, message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    if not message.requires_confirmation:
+        raise HTTPException(status_code=409, detail="该消息无需确认")
+    if delivery.status != "acknowledged":
+        raise HTTPException(status_code=409, detail="消息尚未送达")
+    if delivery.confirmed_at is None:
+        delivered_at = delivery.delivered_at
+        if delivered_at is not None and delivered_at.tzinfo is None:
+            delivered_at = delivered_at.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if delivered_at is None or now < delivered_at + timedelta(seconds=message.duration_seconds):
+            raise HTTPException(status_code=409, detail="倒计时尚未结束，请稍后再确认")
+        delivery.confirmed_at = now
+        db.commit()
+        db.refresh(delivery)
+    return {
+        "status": "ok",
+        "message_id": message_id,
+        "confirmed_at": delivery.confirmed_at,
     }

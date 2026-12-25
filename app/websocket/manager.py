@@ -59,3 +59,21 @@ def is_device_online(device_id: int) -> bool:
 
 def connected_device_count() -> int:
     return len(_connections)
+
+def close_device(device_id: int, reason: str = "设备连接已关闭"):
+    loop = _event_loops.get(device_id)
+    connections = list(_connections.get(device_id, set()))
+    if loop is None or loop.is_closed() or not connections:
+        return
+
+    async def _close_connections():
+        for websocket in connections:
+            try:
+                await websocket.close(code=1000, reason=reason)
+            except Exception:
+                disconnect(device_id, websocket)
+
+    try:
+        loop.call_soon_threadsafe(lambda: asyncio.create_task(_close_connections()))
+    except RuntimeError:
+        pass

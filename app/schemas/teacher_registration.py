@@ -2,13 +2,20 @@ import re
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.password_policy import validate_password
+
 
 class TeacherRegistrationCreate(BaseModel):
     school_code: str = Field(min_length=1, max_length=50)
     username: str = Field(min_length=3, max_length=32)
     display_name: str = Field(min_length=1, max_length=60)
-    password: str = Field(min_length=12, max_length=256)
+    password: str = Field(min_length=6, max_length=256)
     turnstile_token: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_policy(cls, value: str) -> str:
+        return validate_password(value)
 
     @field_validator("username")
     @classmethod

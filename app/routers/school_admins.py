@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+
+from app.password_policy import validate_password
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -28,7 +30,12 @@ class SchoolAdminCreate(BaseModel):
     school_id: int = Field(gt=0)
     username: str = Field(min_length=3, max_length=32)
     display_name: str | None = Field(default=None, max_length=100)
-    password: str | None = Field(default=None, min_length=12, max_length=256)
+    password: str | None = Field(default=None, min_length=6, max_length=256)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_policy(cls, value: str | None) -> str | None:
+        return validate_password(value) if value is not None else None
 
     @field_validator("username")
     @classmethod
@@ -49,7 +56,12 @@ class SchoolAdminCreate(BaseModel):
 class SchoolAdminUpdate(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=32)
     display_name: str | None = Field(default=None, max_length=100)
-    password: str | None = Field(default=None, min_length=12, max_length=256)
+    password: str | None = Field(default=None, min_length=6, max_length=256)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_policy(cls, value: str | None) -> str | None:
+        return validate_password(value) if value is not None else None
 
     @field_validator("username")
     @classmethod
@@ -167,7 +179,7 @@ def add_school_admin(
             }
 
         if not data.display_name or not data.password:
-            raise HTTPException(status_code=422, detail="新账号需要填写显示名称和至少 12 位密码")
+            raise HTTPException(status_code=422, detail="新账号需要填写显示名称和至少 6 位、同时包含英文字母和数字的密码")
         user = User(
             username=data.username,
             password_hash=hash_password(data.password),

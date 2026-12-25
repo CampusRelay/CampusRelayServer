@@ -12,6 +12,7 @@ from app.auth.dependencies import (
 )
 from app.database import get_db
 from app.models import (
+    Device,
     DeviceBinding,
     Message,
     MessageDelivery,
@@ -22,6 +23,7 @@ from app.models import (
 )
 from app.schemas.classrooms import ClassroomCreate, ClassroomUpdate
 from app.services.audit import record_audit
+from app.websocket.manager import is_device_online
 
 router = APIRouter(tags=["Classrooms"])
 
@@ -145,6 +147,19 @@ def list_school_classrooms(
     rows = db.scalars(
         query.order_by(Classroom.created_at.desc(), Classroom.id.desc())
     ).all()
+    classroom_ids = [row.id for row in rows]
+    devices_by_classroom = {}
+    if classroom_ids:
+        bindings = db.execute(
+            select(DeviceBinding.classroom_id, Device)
+            .join(Device, Device.id == DeviceBinding.device_id)
+            .where(
+                DeviceBinding.classroom_id.in_(classroom_ids),
+                DeviceBinding.unbound_at.is_(None),
+                Device.status != "deleted",
+            )
+        ).all()
+        devices_by_classroom = {classroom_id: device for classroom_id, device in bindings}
 
     return {
         "status": "ok",
@@ -156,6 +171,8 @@ def list_school_classrooms(
                 "code": row.code,
                 "grade": row.grade,
                 "status": row.status,
+                "device_status": ("unbound" if row.id not in devices_by_classroom else ("online" if is_device_online(devices_by_classroom[row.id].id) else "offline")),
+                "device_name": devices_by_classroom[row.id].name if row.id in devices_by_classroom else None,
                 "created_at": row.created_at,
             }
             for row in rows

@@ -6,6 +6,7 @@ class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
     message_type: str = Field(default="text", max_length=30)
     duration_seconds: int = Field(default=5, ge=5, le=10)
+    requires_confirmation: bool = False
     sender_name: str | None = Field(default=None, max_length=50)
 
     @field_validator("title", "content", "message_type")

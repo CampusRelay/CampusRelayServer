@@ -298,6 +298,9 @@ class Message(Base):
     duration_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5, server_default="5"
     )
+    requires_confirmation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="queued", server_default="queued"
     )
@@ -332,6 +335,19 @@ class MessageSenderName(Base):
     )
 
 
+class MessageUserPreference(Base):
+    __tablename__ = "message_user_preferences"
+    __table_args__ = (
+        UniqueConstraint("user_id", "school_id", name="uq_message_user_preference_user_school"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    school_id: Mapped[int] = mapped_column(ForeignKey("schools.id", ondelete="CASCADE"), nullable=False)
+    last_classroom_id: Mapped[int | None] = mapped_column(ForeignKey("classrooms.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
 class MessageDelivery(Base):
     __tablename__ = "message_deliveries"
     __table_args__ = (
@@ -358,6 +374,9 @@ class MessageDelivery(Base):
         DateTime(timezone=True)
     )
     acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
     last_error: Mapped[str | None] = mapped_column(Text)

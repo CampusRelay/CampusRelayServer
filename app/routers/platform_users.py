@@ -1,13 +1,14 @@
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import is_active_super_admin, require_platform_admin
 from app.database import get_db
-from app.models import PlatformAdmin, School, SchoolMembership, User
+from app.models import PlatformAdmin, School, SchoolMembership, User, UserSession
 from app.services.audit import record_audit
 
 router = APIRouter(prefix="/platform/users", tags=["Platform Users"])
@@ -28,7 +29,7 @@ def list_platform_users(
     _admin=Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
-    statement = select(User).order_by(User.created_at.desc(), User.id.desc()).limit(limit)
+    statement = select(User).where(User.status != "deleted").order_by(User.created_at.desc(), User.id.desc()).limit(limit)
     platform_admin_candidates = select(PlatformAdmin.user_id).where(PlatformAdmin.is_active.is_(True))
     school_admin_candidates = select(SchoolMembership.user_id).where(
         SchoolMembership.status == "active",
@@ -141,3 +142,63 @@ def update_platform_user_status(
         "user_status": user.status,
         "message": "账号已启用" if user.status == "active" else "账号已停用",
     }
+
+class PlatformUserDisplayNameUpdate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("display_name")
+    @classmethod
+    def clean_display_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ord(char) < 32 for char in value):
+            raise ValueError("显示名称不能为空或包含非法字符")
+        return value
+
+
+def _ordinary_target(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if user is None or user.status == "deleted":
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if db.scalar(select(PlatformAdmin.id).where(PlatformAdmin.user_id == user.id, PlatformAdmin.is_active.is_(True)).limit(1)) is not None:
+        raise HTTPException(status_code=409, detail="管理员账号请在对应管理页面处理")
+    privileged = db.scalar(select(SchoolMembership.id).where(SchoolMembership.user_id == user.id, SchoolMembership.status == "active", SchoolMembership.role.in_(("owner", "admin"))).limit(1))
+    if privileged is not None:
+        raise HTTPException(status_code=409, detail="管理员账号请在对应管理页面处理")
+    return user
+
+
+@router.patch("/{user_id}/display-name")
+def update_platform_user_display_name(
+    user_id: int,
+    data: PlatformUserDisplayNameUpdate,
+    admin=Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    user = _ordinary_target(db, user_id)
+    old_name = user.display_name
+    user.display_name = data.display_name
+    record_audit(db, admin["user"], "账号", "修改显示名称", f"将普通用户 @{user.username} 的显示名称「{old_name}」改为「{user.display_name}」")
+    db.commit()
+    return {"status": "ok", "user_id": user.id, "display_name": user.display_name}
+
+
+@router.delete("/{user_id}")
+def delete_platform_ordinary_user(
+    user_id: int,
+    admin=Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    user = _ordinary_target(db, user_id)
+    if user.id == admin["user"].id:
+        raise HTTPException(status_code=400, detail="不能删除当前登录的账号")
+    now = datetime.now(timezone.utc)
+    user.status = "deleted"
+    memberships = db.scalars(select(SchoolMembership).where(SchoolMembership.user_id == user.id, SchoolMembership.status == "active")).all()
+    for membership in memberships:
+        membership.status = "inactive"
+    sessions = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))).all()
+    for session in sessions:
+        session.revoked_at = now
+    record_audit(db, admin["user"], "账号", "删除", f"删除普通用户「{user.display_name}」(@{user.username})")
+    db.commit()
+    return {"status": "ok", "message": "普通用户已删除"}
