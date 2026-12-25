@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 set -Eeuo pipefail
 
 DEPLOY_SHA="${1:?missing deploy sha}"
@@ -42,11 +42,11 @@ if [[ ! "${ASSET_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 ASSET_PATH="${WORK_DIR}/${ASSET_FILENAME}"
 DOWNLOADED=0
-for prefix in "https://gh-proxy.com/" "https://gh.ddlc.top/" "https://gh-proxy.org/" "https://ghfile.geekertao.top/" ""; do
+for prefix in "" "https://gh-proxy.com/" "https://gh-proxy.org/" "https://gh.ddlc.top/" "https://ghfile.geekertao.top/"; do
   source_url="${prefix}${ASSET_URL}"
   echo "downloading client asset: ${source_url}"
   rm -f -- "${ASSET_PATH}"
-  if curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 300 --speed-time 20 --speed-limit 20000 "${source_url}" -o "${ASSET_PATH}"; then
+  if curl -fL --retry 1 --retry-delay 1 --connect-timeout 15 --max-time 180 --speed-time 20 --speed-limit 50000 "${source_url}" -o "${ASSET_PATH}"; then
     actual="$(sha256sum "${ASSET_PATH}" | awk '{print $1}')"
     if [[ "${actual}" == "${ASSET_SHA}" ]]; then DOWNLOADED=1; break; fi
     echo "SHA-256 mismatch from ${prefix:-GitHub official}; trying next source" >&2
