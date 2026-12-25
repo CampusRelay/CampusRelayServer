@@ -1,0 +1,87 @@
+name: Deploy Docs Site
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campusrelay-docs-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out CampusRelayDocs
+        uses: actions/checkout@v4
+        with:
+          repository: CampusRelay/CampusRelayDocs
+          ref: main
+          path: docs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install dependencies
+        working-directory: docs
+        run: npm install --no-audit --no-fund --include=optional
+      - name: Build Next.js site
+        working-directory: docs
+        run: npm run build
+      - name: Prepare standalone bundle
+        working-directory: docs
+        run: |
+          set -euo pipefail
+          cp -r public .next/standalone/public
+          mkdir -p .next/standalone/.next
+          cp -r .next/static .next/standalone/.next/static
+          tar -C .next/standalone -czf "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" .
+          ls -lh "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+      - name: Install cloudflared
+        run: |
+          curl -L --fail --silent --show-error -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cat > ~/.ssh/config <<'EOF'
+          Host ssh.orlyn.top
+            User user
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            ProxyCommand cloudflared access ssh --hostname %h 2>/dev/null
+          EOF
+          chmod 600 ~/.ssh/config
+      - name: Upload standalone bundle via SSH
+        run: ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 ssh.orlyn.top "cat > /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" < "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+      - name: Write docs runtime environment
+        env:
+          DOCS_ADMIN_PASSWORD: ${{ secrets.DOCS_ADMIN_PASSWORD }}
+          DOCS_SESSION_SECRET: ${{ secrets.DOCS_SESSION_SECRET }}
+          DOCS_GITHUB_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCS_ADMIN_PASSWORD"; test -n "$DOCS_SESSION_SECRET"; test -n "$DOCS_GITHUB_TOKEN"
+          ssh ssh.orlyn.top 'sudo install -d -m 755 /etc/campus-relay'
+          { printf 'DOCS_ADMIN_PASSWORD=%s\n' "$DOCS_ADMIN_PASSWORD"; printf 'DOCS_SESSION_SECRET=%s\n' "$DOCS_SESSION_SECRET"; printf 'DOCS_GITHUB_TOKEN=%s\n' "$DOCS_GITHUB_TOKEN"; printf 'DOCS_GITHUB_REPO=CampusRelay/CampusRelayDocs\nDOCS_GITHUB_BRANCH=main\n'; } | ssh ssh.orlyn.top 'umask 077; sudo tee /etc/campus-relay/docs-site.env >/dev/null; sudo chmod 600 /etc/campus-relay/docs-site.env'
+      - name: Activate docs site
+        run: ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" < docs/deploy/activate-docs.sh
+      - name: Verify docs.orlyn.top
+        run: |
+          set -euo pipefail
+          sleep 6
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/api/health
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/ | grep -q 'CampusRelay'
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/docs | grep -q 'CampusRelay'
+          test "$(curl -s -o /dev/null -w '%{http_code}' https://docs.orlyn.top/admin)" = 200
