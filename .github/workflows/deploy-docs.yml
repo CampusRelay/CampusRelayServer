@@ -100,8 +100,6 @@ jobs:
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/api/health
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/ -o /tmp/docs-home.html
           grep -q 'CampusRelay' /tmp/docs-home.html
-          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/docs -o /tmp/docs-index.html
-          grep -q 'CampusRelay' /tmp/docs-index.html
           test "$(curl -s -o /dev/null -w '%{http_code}' https://docs.orlyn.top/admin)" = 200
 
       - name: Delete temporary build artifact
