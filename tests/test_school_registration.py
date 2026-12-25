@@ -36,7 +36,7 @@ def payload(**overrides):
         "phone": "010-5550100",
         "username": "new_school_admin",
         "display_name": "赵校长",
-        "password": "SchoolAdminPassword123!",
+        "password": "SchoolAdminPassword123",
     }
     data.update(overrides)
     return data
@@ -51,7 +51,7 @@ def register_school(client, **overrides):
 def make_server_admin(db, username="school_reviewer"):
     user = User(
         username=username,
-        password_hash=hash_password("ReviewerPassword123!"),
+        password_hash=hash_password("ReviewerPassword123"),
         display_name="服务器管理员",
         status="active",
     )
@@ -65,7 +65,7 @@ def make_server_admin(db, username="school_reviewer"):
 def login_reviewer(client, username="school_reviewer"):
     response = client.post(
         "/auth/login",
-        json={"username": username, "password": "ReviewerPassword123!"},
+        json={"username": username, "password": "ReviewerPassword123"},
     )
     assert response.status_code == 200, response.text
 
@@ -81,7 +81,7 @@ def test_school_registration_creates_pending_request_only(db_session, client):
     assert row is not None
     assert row.status == "pending"
     assert row.password_hash is not None
-    assert row.password_hash != "SchoolAdminPassword123!"
+    assert row.password_hash != "SchoolAdminPassword123"
     assert db_session.scalar(select(User).where(User.username == "new_school_admin")) is None
     assert db_session.scalar(select(School).where(School.name == "新星实验学校")) is None
 
@@ -98,7 +98,7 @@ def test_school_registration_creates_pending_request_only(db_session, client):
 def test_school_registration_rejects_duplicate_username(db_session, client):
     existing = User(
         username="taken_school_admin",
-        password_hash=hash_password("ExistingPassword123!"),
+        password_hash=hash_password("ExistingPassword123"),
         display_name="已存在用户",
         status="active",
     )
@@ -168,7 +168,7 @@ def test_server_admin_approves_school_registration(db_session, client):
     client.post("/auth/logout")
     logged_in = client.post(
         "/auth/login",
-        json={"username": "new_school_admin", "password": "SchoolAdminPassword123!"},
+        json={"username": "new_school_admin", "password": "SchoolAdminPassword123"},
     )
     assert logged_in.status_code == 200, logged_in.text
     me = client.get("/auth/me").json()
@@ -211,7 +211,7 @@ def test_school_registration_review_requires_platform_admin(db_session, client):
     db_session.flush()
     user = User(
         username="plain_teacher",
-        password_hash=hash_password("TeacherPassword123!"),
+        password_hash=hash_password("TeacherPassword123"),
         display_name="普通教师",
         status="active",
     )
@@ -225,7 +225,7 @@ def test_school_registration_review_requires_platform_admin(db_session, client):
     db_session.commit()
     response = client.post(
         "/auth/login",
-        json={"username": "plain_teacher", "password": "TeacherPassword123!"},
+        json={"username": "plain_teacher", "password": "TeacherPassword123"},
     )
     assert response.status_code == 200, response.text
     assert client.get("/platform/school-registration-requests").status_code == 403

@@ -23,7 +23,7 @@ def client(db_session):
 def make_user(db, username, platform=False, super_admin=False, membership=None):
     user = User(
         username=username,
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name=username,
         status="active",
     )
@@ -52,7 +52,7 @@ def test_platform_users_account_categories_exclude_owner(db_session, client):
     db_session.commit()
 
     login = client.post(
-        "/auth/login", json={"username": "filter_owner", "password": "Password123!"}
+        "/auth/login", json={"username": "filter_owner", "password": "Password123"}
     )
     assert login.status_code == 200, login.text
 

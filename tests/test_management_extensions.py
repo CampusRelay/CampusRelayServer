@@ -23,7 +23,7 @@ def client(db_session):
 def make_user(db, username, display_name, role=None, school=None, platform_admin=False):
     user = User(
         username=username,
-        password_hash=hash_password("StrongPassword123!"),
+        password_hash=hash_password("StrongPassword123"),
         display_name=display_name,
         status="active",
     )
@@ -40,7 +40,7 @@ def make_user(db, username, display_name, role=None, school=None, platform_admin
 def login(client, username):
     response = client.post(
         "/auth/login",
-        json={"username": username, "password": "StrongPassword123!"},
+        json={"username": username, "password": "StrongPassword123"},
     )
     assert response.status_code == 200, response.text
     return response

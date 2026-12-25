@@ -25,7 +25,7 @@ def make_school_and_user(db, username, role="owner"):
     school = School(name=f"班级管理测试学校_{username}", code=f"CM_{username}", status="active")
     db.add(school)
     db.flush()
-    user = User(username=username, password_hash=hash_password("StrongPassword123!"), display_name="测试用户", status="active")
+    user = User(username=username, password_hash=hash_password("StrongPassword123"), display_name="测试用户", status="active")
     db.add(user)
     db.flush()
     db.add(SchoolMembership(user_id=user.id, school_id=school.id, role=role, status="active"))
@@ -34,7 +34,7 @@ def make_school_and_user(db, username, role="owner"):
 
 
 def login(client, username):
-    response = client.post("/auth/login", json={"username": username, "password": "StrongPassword123!"})
+    response = client.post("/auth/login", json={"username": username, "password": "StrongPassword123"})
     assert response.status_code == 200, response.text
 
 
@@ -84,7 +84,7 @@ def test_invalid_classroom_name_is_rejected(client, db_session):
 
 
 def test_legacy_classroom_creation_request_endpoints_are_removed(client, db_session):
-    admin = User(username="class_platform_admin", password_hash=hash_password("StrongPassword123!"), display_name="平台管理员", status="active")
+    admin = User(username="class_platform_admin", password_hash=hash_password("StrongPassword123"), display_name="平台管理员", status="active")
     db_session.add(admin)
     db_session.flush()
     db_session.add(PlatformAdmin(user_id=admin.id, is_active=True))

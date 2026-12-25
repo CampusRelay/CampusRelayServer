@@ -43,7 +43,7 @@ def registration_payload(**overrides):
         "school_code": "TEACHERREGTEST",
         "username": "teacher_test_01",
         "display_name": "测试教师",
-        "password": "TeacherPassword123!",
+        "password": "TeacherPassword123",
     }
     data.update(overrides)
     return data
@@ -167,7 +167,7 @@ def seed_daily_quota(db_session, school):
 def create_and_login_platform_admin(client, db_session):
     user = User(
         username="registration_admin",
-        password_hash=hash_password("AdminPassword123!"),
+        password_hash=hash_password("AdminPassword123"),
         display_name="平台管理员",
         status="active",
     )
@@ -186,7 +186,7 @@ def create_and_login_platform_admin(client, db_session):
         "/auth/login",
         json={
             "username": "registration_admin",
-            "password": "AdminPassword123!",
+            "password": "AdminPassword123",
         },
     )
     assert response.status_code == 200, response.text

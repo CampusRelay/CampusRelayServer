@@ -159,7 +159,7 @@ def _ordinary_target(db: Session, user_id: int) -> User:
     user = db.get(User, user_id)
     if user is None or user.status == "deleted":
         raise HTTPException(status_code=404, detail="账号不存在")
-    if db.scalar(select(PlatformAdmin.id).where(PlatformAdmin.user_id == user.id, PlatformAdmin.is_active.is_(True)).limit(1)) is not None:
+    if db.scalar(select(PlatformAdmin.user_id).where(PlatformAdmin.user_id == user.id, PlatformAdmin.is_active.is_(True)).limit(1)) is not None:
         raise HTTPException(status_code=409, detail="管理员账号请在对应管理页面处理")
     privileged = db.scalar(select(SchoolMembership.id).where(SchoolMembership.user_id == user.id, SchoolMembership.status == "active", SchoolMembership.role.in_(("owner", "admin"))).limit(1))
     if privileged is not None:

@@ -11,7 +11,7 @@ def test_purge_expired_messages_removes_old_messages_and_deliveries(db_session):
     now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
     user = User(
         username="retention_tester",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="记录清理",
         status="active",
     )

@@ -21,7 +21,7 @@ def client(db_session):
     app.dependency_overrides.clear()
 
 
-def make_user(db, username, password="StrongPassword123!", display_name=None):
+def make_user(db, username, password="StrongPassword123", display_name=None):
     user = User(username=username, password_hash=hash_password(password), display_name=display_name or username, status="active")
     db.add(user)
     db.flush()
@@ -42,7 +42,7 @@ def join(db, user, school, role):
     return membership
 
 
-def login(client, username, password="StrongPassword123!"):
+def login(client, username, password="StrongPassword123"):
     response = client.post("/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return response
@@ -105,15 +105,15 @@ def test_add_new_school_admin_and_log_in(client, db_session):
     make_platform_admin(db_session)
     login(client, "school_admin_test_operator")
 
-    response = client.post("/platform/school-admins", json={"school_id": school.id, "username": "sa_new_owner", "display_name": "新学校管理员", "password": "BrandNewPassword123!"})
+    response = client.post("/platform/school-admins", json={"school_id": school.id, "username": "sa_new_owner", "display_name": "新学校管理员", "password": "BrandNewPassword123"})
 
     assert response.status_code == 201, response.text
     assert response.json()["created"] is True
     new_user = db_session.scalar(select(User).where(User.username == "sa_new_owner"))
-    assert new_user is not None and verify_password("BrandNewPassword123!", new_user.password_hash)
+    assert new_user is not None and verify_password("BrandNewPassword123", new_user.password_hash)
     membership = db_session.scalar(select(SchoolMembership).where(SchoolMembership.user_id == new_user.id, SchoolMembership.school_id == school.id))
     assert membership is not None and membership.role == "admin"
-    login(client, "sa_new_owner", "BrandNewPassword123!")
+    login(client, "sa_new_owner", "BrandNewPassword123")
     assert client.get("/auth/me").json()["active_school"]["school_id"] == school.id
 
 
@@ -149,19 +149,19 @@ def test_remove_admin_when_another_remains(client, db_session):
 
 def test_update_school_admin_profile_and_password(client, db_session):
     school = make_school(db_session, "修改信息学校", "SA_EDIT")
-    admin = make_user(db_session, "sa_edit_old", password="OldPassword12345!")
+    admin = make_user(db_session, "sa_edit_old", password="OldPassword12345")
     membership = join(db_session, admin, school, "admin")
     make_platform_admin(db_session)
     login(client, "school_admin_test_operator")
 
     response = client.patch(
         f"/platform/school-admins/{membership.id}",
-        json={"username": "sa_edit_new", "display_name": "改名后的管理员", "password": "NewPassword12345!"},
+        json={"username": "sa_edit_new", "display_name": "改名后的管理员", "password": "NewPassword12345"},
     )
 
     assert response.status_code == 200, response.text
     db_session.refresh(admin)
     assert admin.username == "sa_edit_new"
     assert admin.display_name == "改名后的管理员"
-    assert verify_password("NewPassword12345!", admin.password_hash)
+    assert verify_password("NewPassword12345", admin.password_hash)
     assert client.get("/auth/me").json()["user"]["username"] == "school_admin_test_operator"

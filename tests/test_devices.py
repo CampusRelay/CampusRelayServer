@@ -34,7 +34,7 @@ def client(db_session):
 def school_data(db_session):
     user = User(
         username="device_admin",
-        password_hash=hash_password("DevicePassword123!"),
+        password_hash=hash_password("DevicePassword123"),
         display_name="设备管理员",
         status="active",
     )
@@ -76,7 +76,7 @@ def login(client):
         "/auth/login",
         json={
             "username": "device_admin",
-            "password": "DevicePassword123!",
+            "password": "DevicePassword123",
         },
     )
     assert response.status_code == 200, response.text

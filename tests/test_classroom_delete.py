@@ -28,7 +28,7 @@ def client(db_session):
     app.dependency_overrides.clear()
 
 
-def login(client, username, password="StrongPassword123!"):
+def login(client, username, password="StrongPassword123"):
     response = client.post("/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
 
@@ -36,7 +36,7 @@ def login(client, username, password="StrongPassword123!"):
 def setup_school_and_admin(db, username="class_delete_admin"):
     user = User(
         username=username,
-        password_hash=hash_password("StrongPassword123!"),
+        password_hash=hash_password("StrongPassword123"),
         display_name="删除测试管理员",
         status="active",
     )
@@ -150,13 +150,13 @@ def test_delete_classroom_keeps_device_online_but_stops_messages_until_reconfigu
 def test_teacher_cannot_delete_classroom(db_session, client):
     owner = User(
         username="class_delete_owner",
-        password_hash=hash_password("StrongPassword123!"),
+        password_hash=hash_password("StrongPassword123"),
         display_name="所有者",
         status="active",
     )
     teacher = User(
         username="class_delete_teacher",
-        password_hash=hash_password("StrongPassword123!"),
+        password_hash=hash_password("StrongPassword123"),
         display_name="教师",
         status="active",
     )

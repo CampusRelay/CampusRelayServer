@@ -29,7 +29,7 @@ def test_message_delivery_workflow(db_session):
     try:
         admin = User(
             username="message_test_admin",
-            password_hash=hash_password("MessagePassword123!"),
+            password_hash=hash_password("MessagePassword123"),
             display_name="消息测试管理员",
             status="active",
         )
@@ -80,7 +80,7 @@ def test_message_delivery_workflow(db_session):
             "/auth/login",
             json={
                 "username": "message_test_admin",
-                "password": "MessagePassword123!",
+                "password": "MessagePassword123",
             },
         )
         assert login.status_code == 200, login.text
@@ -176,7 +176,7 @@ def test_message_only_targets_currently_bound_devices(db_session):
     try:
         admin = User(
             username="message_binding_admin",
-            password_hash=hash_password("MessagePassword123!"),
+            password_hash=hash_password("MessagePassword123"),
             display_name="绑定测试管理员",
             status="active",
         )
@@ -230,7 +230,7 @@ def test_message_only_targets_currently_bound_devices(db_session):
             "/auth/login",
             json={
                 "username": "message_binding_admin",
-                "password": "MessagePassword123!",
+                "password": "MessagePassword123",
             },
         )
         assert login.status_code == 200, login.text
@@ -263,7 +263,7 @@ def test_teacher_can_message_any_class_in_school(db_session):
     try:
         teacher = User(
             username="shared_class_teacher",
-            password_hash=hash_password("MessagePassword123!"),
+            password_hash=hash_password("MessagePassword123"),
             display_name="共享班级教师",
             status="active",
         )
@@ -277,7 +277,7 @@ def test_teacher_can_message_any_class_in_school(db_session):
         other = Classroom(school_id=school.id, name="其他班级", code="OTHER_SHARED_CLASS", status="active")
         db_session.add_all([own, other])
         db_session.commit()
-        login = client.post("/auth/login", json={"username": "shared_class_teacher", "password": "MessagePassword123!"})
+        login = client.post("/auth/login", json={"username": "shared_class_teacher", "password": "MessagePassword123"})
         assert login.status_code == 200, login.text
         sent = client.post(f"/school/classrooms/{other.id}/messages", json={"content": "同校共享班级测试"})
         assert sent.status_code == 201, sent.text

@@ -24,7 +24,7 @@ def client(db_session):
 def setup_admin(db):
     user = User(
         username="occupancy_admin",
-        password_hash=hash_password("StrongPassword123!"),
+        password_hash=hash_password("StrongPassword123"),
         display_name="占用测试管理员",
         status="active",
     )
@@ -38,7 +38,7 @@ def setup_admin(db):
 
 def login(client):
     response = client.post(
-        "/auth/login", json={"username": "occupancy_admin", "password": "StrongPassword123!"}
+        "/auth/login", json={"username": "occupancy_admin", "password": "StrongPassword123"}
     )
     assert response.status_code == 200, response.text
 

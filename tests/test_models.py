@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
     "teacher_registration_requests",
     "registration_rate_limits",
     "message_sender_names",
+    "message_user_preferences",
     "audit_logs",
     "device_diagnostic_reports",
 }

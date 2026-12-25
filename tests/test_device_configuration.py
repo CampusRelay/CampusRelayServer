@@ -48,7 +48,7 @@ def test_device_auto_provision_and_public_school_list(db_session):
 def test_device_configuration_uses_school_password_and_rebinds(db_session):
     client = _client(db_session)
     try:
-        admin = User(username="cfg_admin", password_hash=hash_password("ConfigPassword123!"), display_name="配置管理员", status="active")
+        admin = User(username="cfg_admin", password_hash=hash_password("ConfigPassword123"), display_name="配置管理员", status="active")
         school = School(name="配置测试学校", code="CONFIG_TEST_SCHOOL", address="测试路 1 号", status="active")
         db_session.add_all([admin, school])
         db_session.flush()
@@ -87,7 +87,7 @@ def test_device_configuration_uses_school_password_and_rebinds(db_session):
         assert [item.classroom_id for item in bindings if item.unbound_at is None] == [changed.json()["classroom_id"]]
         assert any(item.classroom_id == class_id and item.unbound_at is not None for item in bindings)
 
-        login = client.post("/auth/login", json={"username": "cfg_admin", "password": "ConfigPassword123!"})
+        login = client.post("/auth/login", json={"username": "cfg_admin", "password": "ConfigPassword123"})
         assert login.status_code == 200, login.text
         assert client.post("/auth/select-school", json={"school_id": school.id}).status_code == 200
         listed = client.get("/school/classrooms")

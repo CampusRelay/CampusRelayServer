@@ -23,13 +23,13 @@ def client(db_session):
 def setup(db):
     admin = User(
         username="sender_admin",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="王老师",
         status="active",
     )
     teacher = User(
         username="sender_teacher",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="李老师",
         status="active",
     )
@@ -56,7 +56,7 @@ def setup(db):
 
 
 def login(client, username):
-    response = client.post("/auth/login", json={"username": username, "password": "Password123!"})
+    response = client.post("/auth/login", json={"username": username, "password": "Password123"})
     assert response.status_code == 200, response.text
 
 

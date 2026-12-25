@@ -32,13 +32,13 @@ def client(db_session):
 def test_device_diagnostics_upload_upsert_and_admin_listing(db_session, client):
     admin = User(
         username="diag_admin",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="诊断管理员",
         status="active",
     )
     teacher = User(
         username="diag_teacher",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="诊断教师",
         status="active",
     )
@@ -86,7 +86,7 @@ def test_device_diagnostics_upload_upsert_and_admin_listing(db_session, client):
     )
     assert db_session.query(DeviceDiagnosticReport).count() == 1
 
-    login = client.post("/auth/login", json={"username": "diag_admin", "password": "Password123!"})
+    login = client.post("/auth/login", json={"username": "diag_admin", "password": "Password123"})
     assert login.status_code == 200, login.text
     listed = client.get("/school/device-diagnostics")
     assert listed.status_code == 200, listed.text
@@ -100,5 +100,5 @@ def test_device_diagnostics_upload_upsert_and_admin_listing(db_session, client):
     assert report["online"] is False
 
     client.post("/auth/logout")
-    client.post("/auth/login", json={"username": "diag_teacher", "password": "Password123!"})
+    client.post("/auth/login", json={"username": "diag_teacher", "password": "Password123"})
     assert client.get("/school/device-diagnostics").status_code == 403

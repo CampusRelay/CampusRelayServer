@@ -21,14 +21,14 @@ def client(db_session):
 
 
 def login(client, username):
-    response = client.post("/auth/login", json={"username": username, "password": "Password123!"})
+    response = client.post("/auth/login", json={"username": username, "password": "Password123"})
     assert response.status_code == 200, response.text
 
 
 def test_audit_logs_record_admin_actions_and_are_scoped_to_school(db_session, client):
     platform = User(
         username="audit_platform",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="审计管理员",
         status="active",
     )
@@ -74,13 +74,13 @@ def test_audit_logs_record_admin_actions_and_are_scoped_to_school(db_session, cl
 
     owner = User(
         username="audit_owner",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="学校管理员",
         status="active",
     )
     teacher = User(
         username="audit_teacher",
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="普通老师",
         status="active",
     )

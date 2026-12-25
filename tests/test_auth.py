@@ -27,7 +27,7 @@ def client(db_session):
 def create_user(
     db,
     username="test_user",
-    password="TestPassword123!",
+    password="TestPassword123",
     with_school=True,
     platform_admin=False,
 ):
@@ -70,7 +70,7 @@ def create_user(
     return user
 
 
-def login(client, username="test_user", password="TestPassword123!"):
+def login(client, username="test_user", password="TestPassword123"):
     return client.post(
         "/auth/login",
         json={
@@ -98,7 +98,7 @@ def test_login_success(client, db_session):
 def test_login_invalid_password(client, db_session):
     create_user(db_session)
 
-    response = login(client, password="WrongPassword123!")
+    response = login(client, password="WrongPassword123")
 
     assert response.status_code == 401
 
@@ -177,7 +177,7 @@ def test_login_requires_turnstile_when_configured(client, db_session, monkeypatc
     create_user(db_session)
     monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
 
-    response = client.post("/auth/login", json={"username": "test_user", "password": "TestPassword123!"})
+    response = client.post("/auth/login", json={"username": "test_user", "password": "TestPassword123"})
 
     assert response.status_code == 400
     assert "人机验证" in response.json()["detail"]
@@ -202,7 +202,7 @@ def test_login_accepts_valid_turnstile(client, db_session, monkeypatch):
     monkeypatch.setattr(turnstile_service.httpx, "post", fake_post)
     response = client.post(
         "/auth/login",
-        json={"username": "test_user", "password": "TestPassword123!", "turnstile_token": "valid-token"},
+        json={"username": "test_user", "password": "TestPassword123", "turnstile_token": "valid-token"},
     )
 
     assert response.status_code == 200

@@ -20,7 +20,7 @@ def client(db_session):
     app.dependency_overrides.clear()
 
 
-def make_user(db, username, password="AdminPassword123!"):
+def make_user(db, username, password="AdminPassword123"):
     user = User(
         username=username,
         password_hash=hash_password(password),
@@ -43,7 +43,7 @@ def add_platform_admin(db, user, is_super=False, is_active=True):
     db.flush()
 
 
-def login(client, username, password="AdminPassword123!"):
+def login(client, username, password="AdminPassword123"):
     response = client.post(
         "/auth/login",
         json={"username": username, "password": password},
@@ -65,7 +65,7 @@ def test_super_admin_can_create_list_and_remove_server_admin(db_session, client)
         json={
             "username": "server_new",
             "display_name": "新服务器管理员",
-            "password": "ServerPassword123!",
+            "password": "ServerPassword123",
         },
     )
     assert created.status_code == 201, created.text
@@ -82,7 +82,7 @@ def test_super_admin_can_create_list_and_remove_server_admin(db_session, client)
     assert users["server_new"]["is_super_admin"] is False
 
     client.post("/auth/logout")
-    login(client, "server_new", "ServerPassword123!")
+    login(client, "server_new", "ServerPassword123")
     server_me = client.get("/auth/me").json()
     assert server_me["is_platform_admin"] is True
     assert server_me["is_super_admin"] is False
@@ -96,7 +96,7 @@ def test_super_admin_can_create_list_and_remove_server_admin(db_session, client)
     client.post("/auth/logout")
     login_response = client.post(
         "/auth/login",
-        json={"username": "server_new", "password": "ServerPassword123!"},
+        json={"username": "server_new", "password": "ServerPassword123"},
     )
     assert login_response.status_code == 403
 

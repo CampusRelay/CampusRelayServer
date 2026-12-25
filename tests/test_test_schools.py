@@ -23,7 +23,7 @@ def client(db_session):
 def make_admin(db, username="school_creator"):
     user = User(
         username=username,
-        password_hash=hash_password("Password123!"),
+        password_hash=hash_password("Password123"),
         display_name="学校创建管理员",
         status="active",
     )
@@ -36,7 +36,7 @@ def make_admin(db, username="school_creator"):
 
 def login(client):
     response = client.post(
-        "/auth/login", json={"username": "school_creator", "password": "Password123!"}
+        "/auth/login", json={"username": "school_creator", "password": "Password123"}
     )
     assert response.status_code == 200, response.text
 
