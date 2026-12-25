@@ -63,8 +63,17 @@ jobs:
             ProxyCommand cloudflared access ssh --hostname %h 2>/dev/null
           EOF
           chmod 600 ~/.ssh/config
-      - name: Upload standalone bundle via SSH
-        run: ssh -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=20 ssh.orlyn.top "cat > /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" < "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+      - name: Publish temporary build artifact
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="docs-build-${GITHUB_SHA}"
+          gh release create "$TAG" -R CampusRelay/CampusRelayDocs --target main --title "Temporary docs build" --notes "Automated temporary transfer; safe to delete" "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+      - name: Download bundle on server
+        run: |
+          set -euo pipefail
+          ssh -o ConnectTimeout=30 ssh.orlyn.top "curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz https://github.com/CampusRelay/CampusRelayDocs/releases/download/docs-build-${GITHUB_SHA}/campusrelay-docs-${GITHUB_SHA}.tar.gz && test -s /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
       - name: Write docs runtime environment
         env:
           DOCS_ADMIN_PASSWORD: ${{ secrets.DOCS_ADMIN_PASSWORD }}
@@ -85,3 +94,9 @@ jobs:
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/ | grep -q 'CampusRelay'
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors https://docs.orlyn.top/docs | grep -q 'CampusRelay'
           test "$(curl -s -o /dev/null -w '%{http_code}' https://docs.orlyn.top/admin)" = 200
+
+      - name: Delete temporary build artifact
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
+        run: gh release delete "docs-build-${GITHUB_SHA}" -R CampusRelay/CampusRelayDocs --yes --cleanup-tag || true
