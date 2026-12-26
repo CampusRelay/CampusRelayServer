@@ -2,6 +2,13 @@ name: Deploy Download Site
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
+  push:
+    paths:
+      - .github/workflows/download-site.yml
+      - deploy/activate-download.sh
+      - download-site/**
 
 permissions:
   contents: read
@@ -25,7 +32,23 @@ jobs:
           set -euo pipefail
           gh api repos/CampusRelay/CampusRelayClient/releases/latest > /tmp/client-release.json
 
+      - name: Check whether download site already has the latest release
+        id: sync_guard
+        run: |
+          set -euo pipefail
+          changed=true
+          latest_tag=$(python3 -c 'import json; print(json.load(open("/tmp/client-release.json"))["tag_name"])')
+          latest_sha=$(python3 -c 'import json; r=json.load(open("/tmp/client-release.json")); a=[x for x in r["assets"] if x["name"].endswith("-win-x64.zip")]; assert len(a)==1; print(a[0]["digest"].split(":",1)[1])')
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && curl -fsS --max-time 20 "https://download.orlyn.top/releases.json?t=${GITHUB_RUN_ID}" -o /tmp/current-download-manifest.json; then
+            current_tag=$(python3 -c 'import json; print(json.load(open("/tmp/current-download-manifest.json"))["latest"]["tag"])' || true)
+            current_sha=$(python3 -c 'import json; print(json.load(open("/tmp/current-download-manifest.json"))["latest"]["sha256"])' || true)
+            if [ "$current_tag" = "$latest_tag" ] && [ "$current_sha" = "$latest_sha" ]; then changed=false; fi
+          fi
+          echo "changed=${changed}" >> "$GITHUB_OUTPUT"
+          echo "download-site-sync changed=${changed} event=${GITHUB_EVENT_NAME} latest=${latest_tag}"
+
       - name: Build download manifest and page archive
+        if: steps.sync_guard.outputs.changed == 'true'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -61,6 +84,7 @@ jobs:
           ls -lh /tmp/campusrelay-download-site.tar.gz
 
       - name: Install deployment tools
+        if: steps.sync_guard.outputs.changed == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y rsync
@@ -68,6 +92,7 @@ jobs:
           sudo dpkg -i /tmp/cloudflared.deb
 
       - name: Configure SSH
+        if: steps.sync_guard.outputs.changed == 'true'
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
@@ -87,14 +112,17 @@ jobs:
           chmod 600 ~/.ssh/config
 
       - name: Upload download site archive
+        if: steps.sync_guard.outputs.changed == 'true'
         run: |
           scp -q /tmp/campusrelay-download-site.tar.gz "ssh.orlyn.top:/tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz"
 
       - name: Activate download site
+        if: steps.sync_guard.outputs.changed == 'true'
         run: |
           ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz '$ASSET_URL' '$ASSET_SHA' '$ASSET_NAME'" < deploy/activate-download.sh
 
       - name: Verify download site and asset SHA-256
+        if: steps.sync_guard.outputs.changed == 'true'
         run: |
           set -euo pipefail
           sleep 6

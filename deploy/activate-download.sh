@@ -42,7 +42,7 @@ if [[ ! "${ASSET_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 ASSET_PATH="${WORK_DIR}/${ASSET_FILENAME}"
 DOWNLOADED=0
-for prefix in "" "https://gh-proxy.com/" "https://gh-proxy.org/" "https://gh.ddlc.top/" "https://ghfile.geekertao.top/"; do
+for prefix in "https://gh-proxy.com/" "https://gh-proxy.org/" "https://gh.ddlc.top/" "https://ghfile.geekertao.top/" ""; do
   source_url="${prefix}${ASSET_URL}"
   echo "downloading client asset: ${source_url}"
   rm -f -- "${ASSET_PATH}"
