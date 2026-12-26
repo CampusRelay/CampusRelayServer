@@ -45,6 +45,36 @@ def get_school_admin(current, db):
     return user, school_id
 
 
+
+def get_school_member(current, db):
+    user = current["user"]
+    school_id = current["session"].active_school_id
+
+    if school_id is None:
+        raise HTTPException(status_code=403, detail="请先选择学校")
+
+    school = db.scalar(
+        select(School.id).where(School.id == school_id, School.status == "active")
+    )
+    if school is None:
+        raise HTTPException(status_code=403, detail="当前学校不可用")
+
+    if is_active_platform_admin(db, user.id):
+        return user, school_id
+
+    membership = db.scalar(
+        select(SchoolMembership.id).where(
+            SchoolMembership.user_id == user.id,
+            SchoolMembership.school_id == school_id,
+            SchoolMembership.status == "active",
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=403, detail="当前账号不属于此学校")
+
+    return user, school_id
+
+
 def get_school_classroom(db, classroom_id, school_id):
     classroom = db.scalar(
         select(Classroom).where(

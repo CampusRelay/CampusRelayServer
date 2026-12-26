@@ -15,7 +15,7 @@ from app.auth.device import (
 )
 from app.database import get_db
 from app.models import Classroom, Device, DeviceBinding, DeviceEnrollmentCode, School
-from app.routers.devices import get_school_admin
+from app.routers.devices import get_school_member
 from app.schemas.devices import DeviceClassConfigUpdate, DeviceEnrollmentRequest
 from app.services.audit import record_audit
 from app.services.device_enrollment import (
@@ -127,7 +127,7 @@ def create_device_enrollment_code(
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
-    user, school_id = get_school_admin(current, db)
+    user, school_id = get_school_member(current, db)
     school_name = db.scalar(select(School.name).where(School.id == school_id))
     raw_code = generate_enrollment_code()
     row = DeviceEnrollmentCode(

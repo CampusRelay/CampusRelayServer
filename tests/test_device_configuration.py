@@ -163,7 +163,7 @@ def test_device_enrollment_is_rate_limited_and_generic(db_session):
         app.dependency_overrides.clear()
 
 
-def test_non_admin_cannot_generate_enrollment_code(db_session):
+def test_ordinary_school_member_can_generate_only_enrollment_codes(db_session):
     client = _client(db_session)
     try:
         admin = User(
@@ -177,9 +177,13 @@ def test_non_admin_cannot_generate_enrollment_code(db_session):
         db_session.flush()
         db_session.add(SchoolMembership(user_id=admin.id, school_id=school.id, role="teacher", status="active"))
         db_session.commit()
-        client.post("/auth/login", json={"username": "cfg_teacher", "password": "ConfigPassword123"})
-        client.post("/auth/select-school", json={"school_id": school.id})
-        assert client.post("/school/devices/enrollment-codes").status_code == 403
+        assert client.post("/auth/login", json={"username": "cfg_teacher", "password": "ConfigPassword123"}).status_code == 200
+        assert client.post("/auth/select-school", json={"school_id": school.id}).status_code == 200
+        issued = client.post("/school/devices/enrollment-codes")
+        assert issued.status_code == 200, issued.text
+        assert issued.json()["school_id"] == school.id and issued.json()["code"]
+        assert client.get("/school/devices").status_code == 403
+        assert client.post("/school/devices/enrollment-codes").status_code == 200
     finally:
         app.dependency_overrides.clear()
 
