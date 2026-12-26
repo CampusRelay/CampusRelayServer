@@ -75,11 +75,12 @@ def test_enrollment_code_is_single_use_and_device_secret_is_required(db_session)
         _login_and_select(client, school)
         issued = _enrollment_code(client)
         code = issued["code"]
-        assert code and issued["school_id"] == school.id
+        assert code and len(code) == 6 and code.isdigit() and issued["school_id"] == school.id
         assert "address" not in issued
         assert client.get("/school/devices/enrollment-codes").status_code == 405
 
-        wrong = _provision(client, "wrong-enrollment-code")
+        wrong_code = f"{(int(code) + 1) % 1_000_000:06d}"
+        wrong = _provision(client, wrong_code)
         assert wrong.status_code == 400 and wrong.json()["detail"] == "设备安装码无效或已过期"
 
         enrolled = _provision(client, code, "一年级")
@@ -152,8 +153,9 @@ def test_device_enrollment_is_rate_limited_and_generic(db_session):
         _admin, school = _setup_admin(db_session)
         _login_and_select(client, school)
         issued = _enrollment_code(client)
+        actual = int(issued["code"])
         for index in range(5):
-            response = _provision(client, f"invalid-code-{index}")
+            response = _provision(client, f"{(actual + index + 1) % 1_000_000:06d}")
             assert response.status_code == 400
             assert response.json()["detail"] == "设备安装码无效或已过期"
         blocked = _provision(client, issued["code"])

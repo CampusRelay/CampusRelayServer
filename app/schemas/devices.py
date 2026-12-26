@@ -32,12 +32,12 @@ class DeviceClassConfigUpdate(BaseModel):
 
 
 class DeviceEnrollmentRequest(DeviceClassConfigUpdate):
-    enrollment_code: str = Field(min_length=1, max_length=200)
+    enrollment_code: str = Field(min_length=6, max_length=6)
 
     @field_validator("enrollment_code")
     @classmethod
     def clean_enrollment_code(cls, value):
         value = value.strip()
-        if not value or any(ord(char) < 33 for char in value):
-            raise ValueError("设备安装码无效")
+        if len(value) != 6 or not value.isdigit():
+            raise ValueError("设备安装码必须是 6 位数字")
         return value

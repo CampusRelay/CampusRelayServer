@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -7,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import RegistrationRateLimit
+from app.services.registration import get_pepper
 
 ENROLLMENT_CODE_TTL = timedelta(minutes=15)
 ENROLLMENT_RATE_WINDOW = timedelta(minutes=15)
@@ -19,15 +21,16 @@ def utc_now() -> datetime:
 
 
 def generate_enrollment_code() -> str:
-    return secrets.token_urlsafe(18)
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def hash_enrollment_code(code: str) -> str:
-    return hashlib.sha256(code.strip().encode('utf-8')).hexdigest()
+    payload = ('device-enrollment:' + code.strip()).encode('utf-8')
+    return hmac.new(get_pepper(), payload, hashlib.sha256).hexdigest()
 
 
 def _rate_key(request: Request) -> str:
-    host = request.client.host if request.client is not None else 'unknown'
+    host = request.headers.get('cf-connecting-ip') or (request.client.host if request.client is not None else 'unknown')
     return hashlib.sha256(('device-enrollment:' + host).encode('utf-8')).hexdigest()
 
 
