@@ -75,15 +75,15 @@ def test_enrollment_code_is_single_use_and_device_secret_is_required(db_session)
         _login_and_select(client, school)
         issued = _enrollment_code(client)
         code = issued["code"]
-        assert code and len(code) == 6 and code.isdigit() and issued["school_id"] == school.id
+        assert code and len(code) == 6 and code.isalnum() and code == code.upper() and issued["school_id"] == school.id
+        assert any(char.isalpha() for char in code) and any(char.isdigit() for char in code)
         assert "address" not in issued
         assert client.get("/school/devices/enrollment-codes").status_code == 405
 
-        wrong_code = f"{(int(code) + 1) % 1_000_000:06d}"
-        wrong = _provision(client, wrong_code)
+        wrong = _provision(client, "ZZZZZ1" if code != "ZZZZZ1" else "ZZZZZ2")
         assert wrong.status_code == 400 and wrong.json()["detail"] == "设备安装码无效或已过期"
 
-        enrolled = _provision(client, code, "一年级")
+        enrolled = _provision(client, code.lower(), "一年级")
         assert enrolled.status_code == 201, enrolled.text
         data = enrolled.json()
         device_id = data["device_id"]
@@ -153,9 +153,9 @@ def test_device_enrollment_is_rate_limited_and_generic(db_session):
         _admin, school = _setup_admin(db_session)
         _login_and_select(client, school)
         issued = _enrollment_code(client)
-        actual = int(issued["code"])
-        for index in range(5):
-            response = _provision(client, f"{(actual + index + 1) % 1_000_000:06d}")
+        candidates = [f"ZZZZZ{index}" for index in range(1, 10)]
+        for wrong_code in [candidate for candidate in candidates if candidate != issued["code"]][:5]:
+            response = _provision(client, wrong_code)
             assert response.status_code == 400
             assert response.json()["detail"] == "设备安装码无效或已过期"
         blocked = _provision(client, issued["code"])

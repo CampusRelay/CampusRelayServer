@@ -14,6 +14,7 @@ ENROLLMENT_CODE_TTL = timedelta(minutes=15)
 ENROLLMENT_RATE_WINDOW = timedelta(minutes=15)
 ENROLLMENT_MAX_ATTEMPTS = 5
 ENROLLMENT_LOCK_DURATION = timedelta(minutes=15)
+ENROLLMENT_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def utc_now() -> datetime:
@@ -21,11 +22,14 @@ def utc_now() -> datetime:
 
 
 def generate_enrollment_code() -> str:
-    return f"{secrets.randbelow(1_000_000):06d}"
+    while True:
+        code = "".join(secrets.choice(ENROLLMENT_ALPHABET) for _ in range(6))
+        if any(char.isalpha() for char in code) and any(char.isdigit() for char in code):
+            return code
 
 
 def hash_enrollment_code(code: str) -> str:
-    payload = ('device-enrollment:' + code.strip()).encode('utf-8')
+    payload = ('device-enrollment:' + code.strip().upper()).encode('utf-8')
     return hmac.new(get_pepper(), payload, hashlib.sha256).hexdigest()
 
 

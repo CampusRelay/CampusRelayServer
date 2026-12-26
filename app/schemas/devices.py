@@ -37,7 +37,7 @@ class DeviceEnrollmentRequest(DeviceClassConfigUpdate):
     @field_validator("enrollment_code")
     @classmethod
     def clean_enrollment_code(cls, value):
-        value = value.strip()
-        if len(value) != 6 or not value.isdigit():
-            raise ValueError("设备安装码必须是 6 位数字")
+        value = value.strip().upper()
+        if len(value) != 6 or not value.isascii() or not value.isalnum():
+            raise ValueError("设备安装码必须是 6 位字母和数字组合")
         return value
