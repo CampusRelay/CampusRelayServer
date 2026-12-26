@@ -2,13 +2,13 @@
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_platform_admin
 from app.database import get_db
-from app.models import School
+from app.models import Classroom, DeviceBinding, Message, School
 from app.schemas.schools import (
     SchoolCreate,
     SchoolResponse,
@@ -171,6 +171,32 @@ def delete_school(
         raise HTTPException(status_code=404, detail="学校不存在")
 
     school_name, school_code = school.name, school.code
+
+    active_classroom_id = db.scalar(
+        select(Classroom.id)
+        .where(
+            Classroom.school_id == school.id,
+            Classroom.status != "deleted",
+        )
+        .limit(1)
+    )
+    if active_classroom_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="该学校仍有未删除的班级，请先删除全部班级后再删除学校",
+        )
+
+    deleted_classrooms = db.scalars(
+        select(Classroom.id).where(Classroom.school_id == school.id)
+    ).all()
+    if deleted_classrooms:
+        # 班级是软删除，相关行仍会因 RESTRICT 外键阻止学校删除。
+        # 管理员已删除全部班级后再删除学校，此处清理这些已删除班级的残留关联。
+        db.execute(delete(Message).where(Message.classroom_id.in_(deleted_classrooms)))
+        db.execute(delete(DeviceBinding).where(DeviceBinding.classroom_id.in_(deleted_classrooms)))
+        db.execute(delete(Classroom).where(Classroom.id.in_(deleted_classrooms)))
+        db.flush()
+
     db.delete(school)
     record_audit(db, admin["user"], "学校", "删除", f"删除学校「{school_name}」（{school_code}）", school_id=school_id, school_name=school_name)
 
@@ -180,7 +206,7 @@ def delete_school(
         db.rollback()
         raise HTTPException(
             status_code=409,
-            detail="该学校仍有关联班级，不能删除",
+            detail="该学校仍有关联数据，无法删除，请刷新后重试",
         )
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
