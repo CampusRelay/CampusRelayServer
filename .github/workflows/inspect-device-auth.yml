@@ -1,0 +1,62 @@
+name: One-off inspect device auth
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install cloudflared
+        run: |
+          curl -L --fail --silent --show-error --output /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cat > ~/.ssh/config <<'EOF'
+          Host ssh.orlyn.top
+            User user
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            ProxyCommand cloudflared access ssh --hostname %h 2>/dev/null
+          EOF
+          chmod 600 ~/.ssh/config
+      - name: Inspect device 11 auth state
+        env:
+          SAVED_SECRET: ${{ secrets.DIAG_DEVICE_SECRET }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/inspect.py <<'PY'
+          import hashlib
+          import os
+          from sqlalchemy import select
+          from app.database import SessionLocal
+          from app.models import Device, DeviceBinding
+
+          db = SessionLocal()
+          try:
+              device = db.get(Device, 11)
+              if device is None:
+                  print("RESULT device_missing")
+              else:
+                  saved = os.environ.get("SAVED_SECRET", "")
+                  actual = hashlib.sha256(saved.encode()).hexdigest() if saved else ""
+                  print("RESULT device_exists", "status=" + str(device.status), "secret_hash_present=" + str(bool(device.secret_hash)), "secret_hash_len=" + str(len(device.secret_hash or "")), "hash_matches_saved=" + str(bool(actual and device.secret_hash == actual)), "has_saved=" + str(bool(saved)), "enrollment_school=" + str(device.enrollment_school_id), "name=" + str(device.name))
+                  for b in db.scalars(select(DeviceBinding).where(DeviceBinding.device_id == 11)):
+                      print("BINDING", b.id, b.classroom_id, b.bound_at, b.unbound_at)
+          finally:
+              db.close()
+          PY
+          ssh -o ConnectTimeout=30 ssh.orlyn.top "cd /opt/campus-relay/current && set -a && . /etc/campus-relay/server.env && set +a && SAVED_SECRET='$SAVED_SECRET' PYTHONPATH=/opt/campus-relay/current .venv/bin/python -" < /tmp/inspect.py
