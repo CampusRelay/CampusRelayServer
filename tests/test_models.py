@@ -13,6 +13,7 @@ EXPECTED_TABLES = {
     "classroom_memberships",
     "devices",
     "device_bindings",
+    "device_enrollment_codes",
     "messages",
     "message_deliveries",
     "platform_admins",

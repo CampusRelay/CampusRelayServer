@@ -1,10 +1,12 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.auth.security import hash_password
 from app.database import get_db
 from app.main import app
-from app.models import Classroom, Device, DeviceBinding, School, SchoolMembership, User
+from app.models import Device, DeviceBinding, DeviceEnrollmentCode, School, SchoolMembership, User
 
 
 def _client(db_session):
@@ -17,81 +19,164 @@ def _client(db_session):
     return TestClient(app, base_url="https://testserver")
 
 
-def test_device_auto_provision_and_public_school_list(db_session):
+def _setup_admin(db_session):
+    admin = User(
+        username="cfg_admin",
+        password_hash=hash_password("ConfigPassword123"),
+        display_name="配置管理员",
+        status="active",
+    )
+    school = School(name="配置测试学校", code="CONFIG_TEST_SCHOOL", address="测试路 1 号", status="active")
+    db_session.add_all([admin, school])
+    db_session.flush()
+    db_session.add(SchoolMembership(user_id=admin.id, school_id=school.id, role="admin", status="active"))
+    db_session.commit()
+    return admin, school
+
+
+def _login_and_select(client, school):
+    response = client.post("/auth/login", json={"username": "cfg_admin", "password": "ConfigPassword123"})
+    assert response.status_code == 200, response.text
+    response = client.post("/auth/select-school", json={"school_id": school.id})
+    assert response.status_code == 200, response.text
+
+
+def _enrollment_code(client):
+    response = client.post("/school/devices/enrollment-codes")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _provision(client, code, class_name="一年级"):
+    return client.post(
+        "/devices/provision",
+        json={"enrollment_code": code, "class_name": class_name},
+    )
+
+
+def test_public_school_list_and_anonymous_provision_are_gone(db_session):
     client = _client(db_session)
     try:
-        db_session.add_all([
-            School(name="同名学校", code="DUP_SCHOOL_A", address="东校区", status="active"),
-            School(name="同名学校", code="DUP_SCHOOL_B", address="西校区", status="active"),
-            School(name="停用学校", code="INACTIVE_SCHOOL", address="旧址", status="inactive"),
-        ])
-        db_session.commit()
-        listed = client.get("/devices/schools")
-        assert listed.status_code == 200
-        schools = listed.json()["schools"]
-        assert {item["address"] for item in schools} == {"东校区", "西校区"}
-        assert all(set(item) == {"setup_token", "name", "address"} for item in schools)
-        assert all(len(item["setup_token"]) == 32 and item["setup_token"].isdigit() is False for item in schools)
-
-        first = client.post("/devices/provision")
-        second = client.post("/devices/provision")
-        assert first.status_code == 201 and second.status_code == 201
-        assert first.json()["device_id"] != second.json()["device_id"]
-        assert first.json()["serial_number"].startswith("AUTO-")
-        assert first.json()["serial_number"] != second.json()["serial_number"]
-        device = db_session.get(Device, first.json()["device_id"])
-        assert device is not None and device.status == "active"
+        _setup_admin(db_session)
+        assert client.get("/devices/schools").status_code == 404
+        assert client.post("/devices/provision").status_code == 422
+        assert client.post("/devices/provision", json={}).status_code == 422
+        assert db_session.scalar(select(func.count()).select_from(Device)) == 0
     finally:
         app.dependency_overrides.clear()
 
 
-def test_device_configuration_uses_school_password_and_rebinds(db_session):
+def test_enrollment_code_is_single_use_and_device_secret_is_required(db_session):
     client = _client(db_session)
     try:
-        admin = User(username="cfg_admin", password_hash=hash_password("ConfigPassword123"), display_name="配置管理员", status="active")
-        school = School(name="配置测试学校", code="CONFIG_TEST_SCHOOL", address="测试路 1 号", status="active")
+        admin, school = _setup_admin(db_session)
+        _login_and_select(client, school)
+        issued = _enrollment_code(client)
+        code = issued["code"]
+        assert code and issued["school_id"] == school.id
+        assert "address" not in issued
+        assert client.get("/school/devices/enrollment-codes").status_code == 405
+
+        wrong = _provision(client, "wrong-enrollment-code")
+        assert wrong.status_code == 400 and wrong.json()["detail"] == "设备安装码无效或已过期"
+
+        enrolled = _provision(client, code, "一年级")
+        assert enrolled.status_code == 201, enrolled.text
+        data = enrolled.json()
+        device_id = data["device_id"]
+        secret = data["device_secret"]
+        assert secret.startswith("crdev_")
+        assert data["configured"] is True
+        assert data["school_name"] == "配置测试学校"
+        assert data["classroom_name"] == "一年级"
+        assert "school_token" not in data and "setup_token" not in data
+
+        db_session.expire_all()
+        device = db_session.get(Device, device_id)
+        assert device is not None and device.secret_hash and device.secret_hash != secret
+        assert device.enrollment_school_id == school.id
+        enrollment = db_session.scalar(select(DeviceEnrollmentCode))
+        assert enrollment is not None and enrollment.used_at is not None
+        assert enrollment.used_by_device_id == device_id and enrollment.code_hash != code
+
+        # 安装码只能使用一次
+        reused = _provision(client, code, "一年级")
+        assert reused.status_code == 400 and reused.json()["detail"] == "设备安装码无效或已过期"
+
+        url = f"/devices/{device_id}/configuration"
+        serial_query = f"{url}?serial_number={data['serial_number']}"
+        assert client.get(serial_query).status_code == 401
+        assert client.get(url, headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.put(serial_query, json={"class_name": "攻击班"}).status_code == 401
+        # 旧 H-3 路径：泄露 token + school.id 冒充学校密码，不再有效
+        old_style = client.put(
+            serial_query,
+            json={"setup_token": "old-leaked-token", "password": str(school.id), "class_name": "攻击班"},
+        )
+        assert old_style.status_code == 401 and old_style.json()["detail"] == "设备认证失败"
+
+        headers = {"Authorization": f"Bearer {secret}"}
+        assert client.get(url, headers=headers).status_code == 200
+        moved = client.put(url, headers=headers, json={"class_name": "二年级"})
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["classroom_name"] == "二年级"
+        db_session.expire_all()
+        bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()
+        assert [item.classroom_id for item in bindings if item.unbound_at is None] == [moved.json()["classroom_id"]]
+        assert sum(item.unbound_at is not None for item in bindings) == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_expired_enrollment_code_is_rejected(db_session):
+    client = _client(db_session)
+    try:
+        _admin, school = _setup_admin(db_session)
+        _login_and_select(client, school)
+        issued = _enrollment_code(client)
+        row = db_session.scalar(select(DeviceEnrollmentCode))
+        row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db_session.commit()
+        response = _provision(client, issued["code"])
+        assert response.status_code == 400 and response.json()["detail"] == "设备安装码无效或已过期"
+        assert db_session.scalar(select(func.count()).select_from(Device)) == 0
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_device_enrollment_is_rate_limited_and_generic(db_session):
+    client = _client(db_session)
+    try:
+        _admin, school = _setup_admin(db_session)
+        _login_and_select(client, school)
+        issued = _enrollment_code(client)
+        for index in range(5):
+            response = _provision(client, f"invalid-code-{index}")
+            assert response.status_code == 400
+            assert response.json()["detail"] == "设备安装码无效或已过期"
+        blocked = _provision(client, issued["code"])
+        assert blocked.status_code == 429, blocked.text
+        assert "Retry-After" in blocked.headers
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_non_admin_cannot_generate_enrollment_code(db_session):
+    client = _client(db_session)
+    try:
+        admin = User(
+            username="cfg_teacher",
+            password_hash=hash_password("ConfigPassword123"),
+            display_name="普通教师",
+            status="active",
+        )
+        school = School(name="配置测试学校", code="CONFIG_TEACHER_SCHOOL", status="active")
         db_session.add_all([admin, school])
         db_session.flush()
-        db_session.add(SchoolMembership(user_id=admin.id, school_id=school.id, role="admin", status="active"))
+        db_session.add(SchoolMembership(user_id=admin.id, school_id=school.id, role="teacher", status="active"))
         db_session.commit()
-        device_info = client.post("/devices/provision").json()
-        device_id, serial = device_info["device_id"], device_info["serial_number"]
-        url = f"/devices/{device_id}/configuration?serial_number={serial}"
-        initial = client.get(url)
-        assert initial.status_code == 200 and initial.json()["configured"] is False
-        public_schools = client.get("/devices/schools").json()["schools"]
-        token = next(item["setup_token"] for item in public_schools if item["name"] == "配置测试学校")
-        assert token != str(school.id)
-
-        wrong = client.put(url, json={"setup_token": token, "password": "wrong", "class_name": "一年级"})
-        assert wrong.status_code == 401 and wrong.json()["detail"] == "学校密码不正确"
-        saved = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "一年级"})
-        assert saved.status_code == 200, saved.text
-        class_id = saved.json()["classroom_id"]
-        assert saved.json()["school_name"] == "配置测试学校"
-        assert saved.json()["classroom_name"] == "一年级"
-        assert db_session.scalar(select(func.count()).select_from(Classroom).where(Classroom.school_id == school.id, Classroom.name == "一年级")) == 1
-        db_session.expire_all()
-        bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()
-        assert [item.classroom_id for item in bindings if item.unbound_at is None] == [class_id]
-
-        again = client.put(url, json={"setup_token": token, "password": str(school.id), "class_name": "一年级"})
-        assert again.status_code == 200 and again.json()["classroom_id"] == class_id
-        assert db_session.scalar(select(func.count()).select_from(Classroom).where(Classroom.school_id == school.id, Classroom.name == "一年级")) == 1
-
-        changed = client.put(url, json={"setup_token": token, "password": school.code, "class_name": "二年级"})
-        assert changed.status_code == 200
-        assert changed.status_code == 200 and changed.json()["classroom_id"] != class_id
-        db_session.expire_all()
-        bindings = db_session.scalars(select(DeviceBinding).where(DeviceBinding.device_id == device_id)).all()
-        assert [item.classroom_id for item in bindings if item.unbound_at is None] == [changed.json()["classroom_id"]]
-        assert any(item.classroom_id == class_id and item.unbound_at is not None for item in bindings)
-
-        login = client.post("/auth/login", json={"username": "cfg_admin", "password": "ConfigPassword123"})
-        assert login.status_code == 200, login.text
-        assert client.post("/auth/select-school", json={"school_id": school.id}).status_code == 200
-        listed = client.get("/school/classrooms")
-        assert listed.status_code == 200
-        assert {item["name"] for item in listed.json()["classrooms"]} >= {"一年级", "二年级"}
+        client.post("/auth/login", json={"username": "cfg_teacher", "password": "ConfigPassword123"})
+        client.post("/auth/select-school", json={"school_id": school.id})
+        assert client.post("/school/devices/enrollment-codes").status_code == 403
     finally:
         app.dependency_overrides.clear()

@@ -220,12 +220,43 @@ class Device(Base):
         onupdate=func.now(), nullable=False
     )
 
+    secret_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    enrollment_school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("schools.id", ondelete="SET NULL")
+    )
+
     bindings: Mapped[list["DeviceBinding"]] = relationship(
         back_populates="device"
     )
     deliveries: Mapped[list["MessageDelivery"]] = relationship(
         back_populates="device"
     )
+
+class DeviceEnrollmentCode(Base):
+    __tablename__ = "device_enrollment_codes"
+    __table_args__ = (
+        Index("ix_device_enrollment_codes_school_id", "school_id"),
+        Index("ix_device_enrollment_codes_expires_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    school_id: Mapped[int] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    used_by_device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL")
+    )
+    used_ip_hash: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
 
 
 class DeviceBinding(Base):

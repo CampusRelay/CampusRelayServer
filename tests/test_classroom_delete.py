@@ -53,26 +53,24 @@ def test_delete_classroom_keeps_device_online_but_stops_messages_until_reconfigu
 ):
     user, school = setup_school_and_admin(db_session)
     login(client, user.username)
+    assert client.post("/auth/select-school", json={"school_id": school.id}).status_code == 200
     created = client.post("/school/classrooms", json={"class_name": "删除恢复测试班"})
     assert created.status_code == 200, created.text
     class_id = created.json()["classroom_id"]
 
-    provisioned = client.post("/devices/provision")
-    assert provisioned.status_code == 201
+    issued = client.post("/school/devices/enrollment-codes")
+    assert issued.status_code == 200, issued.text
+    provisioned = client.post(
+        "/devices/provision",
+        json={"enrollment_code": issued.json()["code"], "class_name": "删除恢复测试班"},
+    )
+    assert provisioned.status_code == 201, provisioned.text
     device = provisioned.json()
-    device_id, serial = device["device_id"], device["serial_number"]
-    config_url = f"/devices/{device_id}/configuration?serial_number={serial}"
-    token = next(
-        item["setup_token"]
-        for item in client.get("/devices/schools").json()["schools"]
-        if item["name"] == school.name
-    )
-    configured = client.put(
-        config_url,
-        json={"setup_token": token, "password": school.code, "class_name": "删除恢复测试班"},
-    )
-    assert configured.status_code == 200, configured.text
-    assert configured.json()["classroom_id"] == class_id
+    device_id = device["device_id"]
+    headers = {"Authorization": f"Bearer {device['device_secret']}"}
+    config_url = f"/devices/{device_id}/configuration"
+    assert device["configured"] is True
+    assert device["classroom_id"] == class_id
 
     old_message = client.post(
         f"/school/classrooms/{class_id}/messages", json={"content": "删除前消息"}
@@ -116,9 +114,9 @@ def test_delete_classroom_keeps_device_online_but_stops_messages_until_reconfigu
     listed = client.get("/school/classrooms?include_inactive=true").json()["classrooms"]
     assert all(item["id"] != class_id for item in listed)
 
-    assert client.get(config_url).json()["configured"] is False
-    assert client.get(f"/devices/{device_id}/messages?serial_number={serial}").status_code == 403
-    with client.websocket_connect(f"/devices/{device_id}/ws?serial_number={serial}") as ws:
+    assert client.get(config_url, headers=headers).json()["configured"] is False
+    assert client.get(f"/devices/{device_id}/messages", headers=headers).status_code == 403
+    with client.websocket_connect(f"/devices/{device_id}/ws", headers=headers) as ws:
         hello = ws.receive_json()
         assert hello["type"] == "connected"
         ws.send_text("ping")
@@ -126,7 +124,8 @@ def test_delete_classroom_keeps_device_online_but_stops_messages_until_reconfigu
 
     restored = client.put(
         config_url,
-        json={"setup_token": token, "password": school.code, "class_name": "删除恢复测试班"},
+        headers=headers,
+        json={"class_name": "删除恢复测试班"},
     )
     assert restored.status_code == 200, restored.text
     restored_data = restored.json()
@@ -140,7 +139,7 @@ def test_delete_classroom_keeps_device_online_but_stops_messages_until_reconfigu
         f"/school/classrooms/{new_id}/messages", json={"content": "恢复后消息"}
     )
     assert new_message.status_code == 201, new_message.text
-    pulled = client.get(f"/devices/{device_id}/messages?serial_number={serial}")
+    pulled = client.get(f"/devices/{device_id}/messages", headers=headers)
     assert pulled.status_code == 200, pulled.text
     messages = pulled.json()["messages"]
     assert [item["content"] for item in messages] == ["恢复后消息"]

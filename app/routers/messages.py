@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_session, is_active_platform_admin
+from app.auth.device import authenticate_device_token, device_secret_from_authorization
 from app.database import get_db
 from app.models import (
     Message, MessageDelivery, MessageSenderName, MessageUserPreference, Device, DeviceBinding, Classroom,
@@ -228,16 +229,9 @@ def list_classroom_messages(
     return {"status": "ok", "total": len(result), "messages": result}
 
 
-def authenticate_device(device_id, serial_number, db):
-    device = db.scalar(
-        select(Device).where(
-            Device.id == device_id,
-            Device.serial_number == serial_number,
-            Device.status == "active",
-        )
-    )
-    if device is None:
-        raise HTTPException(status_code=401, detail="设备认证失败")
+def authenticate_device(device_id, request, db):
+    token = device_secret_from_authorization(request.headers.get("authorization"))
+    device = authenticate_device_token(device_id, token, db)
 
     binding = db.scalar(
         select(DeviceBinding).where(
@@ -254,11 +248,11 @@ def authenticate_device(device_id, serial_number, db):
 @router.get("/devices/{device_id}/messages")
 def pull_device_messages(
     device_id: int,
-    serial_number: str = Query(min_length=1, max_length=100),
+    request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    device = authenticate_device(device_id, serial_number, db)
+    device = authenticate_device(device_id, request, db)
 
     deliveries = db.scalars(
         select(MessageDelivery)
@@ -304,10 +298,10 @@ def pull_device_messages(
 def acknowledge_device_message(
     device_id: int,
     message_id: int,
-    serial_number: str = Query(min_length=1, max_length=100),
+    request: Request,
     db: Session = Depends(get_db),
 ):
-    authenticate_device(device_id, serial_number, db)
+    authenticate_device(device_id, request, db)
 
     delivery = db.scalar(
         select(MessageDelivery).where(
@@ -335,10 +329,10 @@ def acknowledge_device_message(
 def confirm_device_message(
     device_id: int,
     message_id: int,
-    serial_number: str = Query(min_length=1, max_length=100),
+    request: Request,
     db: Session = Depends(get_db),
 ):
-    authenticate_device(device_id, serial_number, db)
+    authenticate_device(device_id, request, db)
     delivery = db.scalar(
         select(MessageDelivery).where(
             MessageDelivery.device_id == device_id,

@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth.security import hash_password
+from app.auth.device import hash_device_secret
 from app.database import get_db
 from app.main import app
 from app.models import (
@@ -65,6 +66,7 @@ def test_message_delivery_workflow(db_session):
             name="消息测试显示屏",
             device_type="display",
             status="active",
+            secret_hash=hash_device_secret("message-device-secret"),
         )
         db_session.add(device)
         db_session.flush()
@@ -114,11 +116,9 @@ def test_message_delivery_workflow(db_session):
         assert delivery is not None
         assert delivery.status == "pending"
 
-        pull_url = (
-            f"/devices/{device.id}/messages"
-            "?serial_number=MESSAGE-DEVICE-001"
-        )
-        pulled = client.get(pull_url)
+        headers = {"Authorization": "Bearer message-device-secret"}
+        pull_url = f"/devices/{device.id}/messages"
+        pulled = client.get(pull_url, headers=headers)
         assert pulled.status_code == 200, pulled.text
         assert pulled.json()["total"] == 1
         assert pulled.json()["messages"][0]["message_id"] == message_id
@@ -130,7 +130,7 @@ def test_message_delivery_workflow(db_session):
         assert delivery.delivered_at is not None
 
         # 未确认的消息允许重新拉取，作为设备重试机制
-        repeated = client.get(pull_url)
+        repeated = client.get(pull_url, headers=headers)
         assert repeated.status_code == 200, repeated.text
         assert repeated.json()["total"] == 1
 
@@ -138,8 +138,8 @@ def test_message_delivery_workflow(db_session):
         assert delivery.attempts == 2
 
         ack = client.post(
-            f"/devices/{device.id}/messages/{message_id}/ack"
-            "?serial_number=MESSAGE-DEVICE-001"
+            f"/devices/{device.id}/messages/{message_id}/ack",
+            headers=headers,
         )
         assert ack.status_code == 200, ack.text
         assert ack.json()["delivery_status"] == "acknowledged"
@@ -148,7 +148,7 @@ def test_message_delivery_workflow(db_session):
         assert delivery.acknowledged_at is not None
 
         # 已确认消息不再出现在待处理列表
-        after_ack = client.get(pull_url)
+        after_ack = client.get(pull_url, headers=headers)
         assert after_ack.status_code == 200
         assert after_ack.json()["total"] == 0
 

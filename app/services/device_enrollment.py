@@ -1,0 +1,73 @@
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException, Request
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.models import RegistrationRateLimit
+
+ENROLLMENT_CODE_TTL = timedelta(minutes=15)
+ENROLLMENT_RATE_WINDOW = timedelta(minutes=15)
+ENROLLMENT_MAX_ATTEMPTS = 5
+ENROLLMENT_LOCK_DURATION = timedelta(minutes=15)
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def generate_enrollment_code() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def hash_enrollment_code(code: str) -> str:
+    return hashlib.sha256(code.strip().encode('utf-8')).hexdigest()
+
+
+def _rate_key(request: Request) -> str:
+    host = request.client.host if request.client is not None else 'unknown'
+    return hashlib.sha256(('device-enrollment:' + host).encode('utf-8')).hexdigest()
+
+
+def check_enrollment_rate_limit(db: Session, request: Request, now: datetime) -> str:
+    key = _rate_key(request)
+    row = db.scalar(
+        select(RegistrationRateLimit).where(RegistrationRateLimit.ip_hash == key).with_for_update()
+    )
+    if row is not None and row.locked_until is not None and row.locked_until > now:
+        retry_seconds = max(1, int((row.locked_until - now).total_seconds()))
+        raise HTTPException(
+            status_code=429,
+            detail='设备安装尝试过于频繁，请稍后再试',
+            headers={'Retry-After': str(retry_seconds)},
+        )
+    return key
+
+
+def record_enrollment_failure(db: Session, key: str, now: datetime) -> None:
+    row = db.scalar(
+        select(RegistrationRateLimit).where(RegistrationRateLimit.ip_hash == key).with_for_update()
+    )
+    if row is None:
+        row = RegistrationRateLimit(
+            ip_hash=key,
+            window_started_at=now,
+            failed_attempts=1,
+            updated_at=now,
+        )
+        db.add(row)
+    elif now - row.window_started_at >= ENROLLMENT_RATE_WINDOW:
+        row.window_started_at = now
+        row.failed_attempts = 1
+        row.updated_at = now
+    else:
+        row.failed_attempts += 1
+        row.updated_at = now
+    if row.failed_attempts >= ENROLLMENT_MAX_ATTEMPTS:
+        row.locked_until = now + ENROLLMENT_LOCK_DURATION
+
+
+def clear_enrollment_failures(db: Session, key: str) -> None:
+    db.execute(delete(RegistrationRateLimit).where(RegistrationRateLimit.ip_hash == key))

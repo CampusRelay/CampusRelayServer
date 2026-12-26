@@ -1,39 +1,43 @@
 import hashlib
-import hmac
-import os
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import get_current_session
+from app.auth.device import (
+    authenticate_device_token,
+    device_secret_from_authorization,
+    hash_device_secret,
+)
 from app.database import get_db
-from app.models import Classroom, Device, DeviceBinding, School
-from app.schemas.devices import DeviceClassConfigUpdate
+from app.models import Classroom, Device, DeviceBinding, DeviceEnrollmentCode, School
+from app.routers.devices import get_school_admin
+from app.schemas.devices import DeviceClassConfigUpdate, DeviceEnrollmentRequest
+from app.services.audit import record_audit
+from app.services.device_enrollment import (
+    ENROLLMENT_CODE_TTL,
+    check_enrollment_rate_limit,
+    clear_enrollment_failures,
+    generate_enrollment_code,
+    hash_enrollment_code,
+    record_enrollment_failure,
+    utc_now,
+)
 
 router = APIRouter(tags=["Device Configuration"])
 
 
-def _setup_token(school_id: int) -> str:
-    secret = os.getenv("JOIN_CODE_PEPPER")
-    if not secret:
-        raise RuntimeError("JOIN_CODE_PEPPER 未配置")
-    return hmac.new(secret.encode(), f"school-setup:{school_id}".encode(), hashlib.sha256).hexdigest()[:32]
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
-def _authenticate_device(device_id: int, serial_number: str, db: Session) -> Device:
-    device = db.scalar(
-        select(Device).where(
-            Device.id == device_id,
-            Device.serial_number == serial_number,
-            Device.status == "active",
-        )
-    )
-    if device is None:
-        raise HTTPException(status_code=401, detail="设备认证失败")
-    return device
+def _authenticate_device(device_id: int, request: Request, db: Session) -> Device:
+    token = device_secret_from_authorization(request.headers.get("authorization"))
+    return authenticate_device_token(device_id, token, db)
 
 
 def _configuration_response(device_id: int, db: Session) -> dict:
@@ -47,77 +51,41 @@ def _configuration_response(device_id: int, db: Session) -> dict:
         )
     ).first()
     if row is None:
-        return {"device_id": device_id, "configured": False, "school_id": None, "school_token": None, "school_name": None, "school_address": None, "classroom_id": None, "classroom_name": None, "bound_at": None}
+        return {
+            "device_id": device_id,
+            "configured": False,
+            "school_id": None,
+            "school_name": None,
+            "school_address": None,
+            "classroom_id": None,
+            "classroom_name": None,
+            "bound_at": None,
+        }
     binding, classroom, school = row
-    return {"device_id": device_id, "configured": True, "school_id": school.id, "school_token": _setup_token(school.id), "school_name": school.name, "school_address": school.address, "classroom_id": classroom.id, "classroom_name": classroom.name, "bound_at": binding.bound_at}
+    return {
+        "device_id": device_id,
+        "configured": True,
+        "school_id": school.id,
+        "school_name": school.name,
+        "school_address": school.address,
+        "classroom_id": classroom.id,
+        "classroom_name": classroom.name,
+        "bound_at": binding.bound_at,
+    }
 
 
-@router.get("/devices/schools")
-def list_device_setup_schools(db: Session = Depends(get_db)):
-    schools = db.scalars(
-        select(School).where(School.status == "active").order_by(School.id)
-    ).all()
-    return {"schools": [{"setup_token": _setup_token(school.id), "name": school.name, "address": school.address} for school in schools]}
-
-
-@router.post("/devices/provision", status_code=201)
-def provision_device(db: Session = Depends(get_db)):
-    serial = ""
-    while not serial or db.scalar(select(Device.id).where(Device.serial_number == serial)) is not None:
-        serial = "AUTO-" + secrets.token_urlsafe(18)
-    device = Device(
-        serial_number=serial,
-        name="教室终端 " + serial[-6:],
-        device_type="display",
-        status="active",
-    )
-    db.add(device)
-    db.commit()
-    db.refresh(device)
-    return {"device_id": device.id, "serial_number": device.serial_number, "name": device.name}
-
-
-@router.get("/devices/{device_id}/configuration")
-def get_device_configuration(
-    device_id: int,
-    serial_number: str = Query(min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    device = _authenticate_device(device_id, serial_number, db)
-    return _configuration_response(device.id, db)
-
-
-@router.put("/devices/{device_id}/configuration")
-def update_device_configuration(
-    device_id: int,
-    data: DeviceClassConfigUpdate,
-    serial_number: str = Query(min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    device = _authenticate_device(device_id, serial_number, db)
-    schools = db.scalars(
-        select(School).where(School.status == "active").with_for_update()
-    ).all()
-    matches = [school for school in schools if hmac.compare_digest(_setup_token(school.id), data.setup_token)]
-    if len(matches) != 1:
-        raise HTTPException(status_code=404, detail="学校选择已失效，请重新拉取学校列表")
-    school = matches[0]
-    password_ok = hmac.compare_digest(data.password, str(school.id)) or hmac.compare_digest(
-        data.password.casefold(), school.code.casefold()
-    )
-    if not password_ok:
-        raise HTTPException(status_code=401, detail="学校密码不正确")
+def _resolve_classroom(db: Session, school_id: int, class_name: str) -> Classroom:
     classroom = db.scalar(
         select(Classroom).where(
-            Classroom.school_id == school.id,
+            Classroom.school_id == school_id,
             Classroom.status == "active",
-            func.lower(Classroom.name) == data.class_name.lower(),
+            Classroom.name.ilike(class_name),
         ).with_for_update()
     )
     if classroom is None:
         classroom = Classroom(
-            school_id=school.id,
-            name=data.class_name,
+            school_id=school_id,
+            name=class_name,
             code="cls_" + secrets.token_urlsafe(12),
             status="active",
         )
@@ -127,12 +95,14 @@ def update_device_configuration(
         select(DeviceBinding.id).where(
             DeviceBinding.classroom_id == classroom.id,
             DeviceBinding.unbound_at.is_(None),
-            DeviceBinding.device_id != device.id,
         ).limit(1)
     )
     if occupied is not None:
         raise HTTPException(status_code=409, detail="该班级已被占用")
+    return classroom
 
+
+def _bind_device(db: Session, device: Device, classroom: Classroom) -> None:
     binding = db.scalar(
         select(DeviceBinding).where(
             DeviceBinding.device_id == device.id,
@@ -141,9 +111,144 @@ def update_device_configuration(
     )
     if binding is None or binding.classroom_id != classroom.id:
         if binding is not None:
-            binding.unbound_at = datetime.now(timezone.utc)
+            binding.unbound_at = utc_now()
             db.flush()
         db.add(DeviceBinding(device_id=device.id, classroom_id=classroom.id, bound_by_user_id=None))
+
+
+def _invalid_enrollment(db: Session, key: str, now: datetime) -> HTTPException:
+    record_enrollment_failure(db, key, now)
+    db.commit()
+    return HTTPException(status_code=400, detail="设备安装码无效或已过期")
+
+
+@router.post("/school/devices/enrollment-codes")
+def create_device_enrollment_code(
+    current=Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    user, school_id = get_school_admin(current, db)
+    school_name = db.scalar(select(School.name).where(School.id == school_id))
+    raw_code = generate_enrollment_code()
+    row = DeviceEnrollmentCode(
+        school_id=school_id,
+        code_hash=hash_enrollment_code(raw_code),
+        created_by_user_id=user.id,
+        expires_at=utc_now() + ENROLLMENT_CODE_TTL,
+    )
+    db.add(row)
+    record_audit(
+        db,
+        user,
+        "设备",
+        "生成安装码",
+        "生成一次性设备安装码（15 分钟内有效）",
+        school_id=school_id,
+        school_name=school_name,
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "code": raw_code,
+        "expires_at": row.expires_at,
+        "school_id": school_id,
+        "school_name": school_name,
+    }
+
+
+@router.post("/devices/provision", status_code=201)
+def provision_device(
+    data: DeviceEnrollmentRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    now = utc_now()
+    key = check_enrollment_rate_limit(db, request, now)
+    row = db.scalar(
+        select(DeviceEnrollmentCode)
+        .where(DeviceEnrollmentCode.code_hash == hash_enrollment_code(data.enrollment_code))
+        .with_for_update()
+    )
+    if row is None or row.used_at is not None or _utc(row.expires_at) <= now:
+        raise _invalid_enrollment(db, key, now)
+    school = db.get(School, row.school_id)
+    if school is None or school.status != "active":
+        raise _invalid_enrollment(db, key, now)
+
+    try:
+        classroom = _resolve_classroom(db, school.id, data.class_name)
+        serial = ""
+        while not serial or db.scalar(select(Device.id).where(Device.serial_number == serial)) is not None:
+            serial = "AUTO-" + secrets.token_urlsafe(18)
+        secret = "crdev_" + secrets.token_urlsafe(32)
+        device = Device(
+            serial_number=serial,
+            name="教室终端 " + serial[-6:],
+            device_type="display",
+            status="active",
+            secret_hash=hash_device_secret(secret),
+            enrollment_school_id=school.id,
+        )
+        db.add(device)
+        db.flush()
+        _bind_device(db, device, classroom)
+        row.used_at = now
+        row.used_by_device_id = device.id
+        row.used_ip_hash = hashlib.sha256((request.client.host if request.client else "unknown").encode("utf-8")).hexdigest()
+        record_audit(
+            db,
+            None,
+            "设备",
+            "注册",
+            f"设备「{device.name}」使用一次性安装码注册并绑定班级「{classroom.name}」",
+            school_id=school.id,
+            school_name=school.name,
+            actor_name="设备安装码",
+        )
+        clear_enrollment_failures(db, key)
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if "uq_device_one_active_classroom_binding" in str(error.orig):
+            raise HTTPException(status_code=409, detail="该班级已被占用") from error
+        raise HTTPException(status_code=409, detail="设备注册冲突，请重试") from error
+
+    result = _configuration_response(device.id, db)
+    result.update({"serial_number": device.serial_number, "name": device.name, "device_secret": secret})
+    return result
+
+
+@router.get("/devices/{device_id}/configuration")
+def get_device_configuration(device_id: int, request: Request, db: Session = Depends(get_db)):
+    device = _authenticate_device(device_id, request, db)
+    return _configuration_response(device.id, db)
+
+
+@router.put("/devices/{device_id}/configuration")
+def update_device_configuration(
+    device_id: int,
+    data: DeviceClassConfigUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    device = _authenticate_device(device_id, request, db)
+    if device.enrollment_school_id is None:
+        raise HTTPException(status_code=403, detail="设备尚未通过学校安装码授权，请重新使用设备安装码注册")
+    school = db.get(School, device.enrollment_school_id)
+    if school is None or school.status != "active":
+        raise HTTPException(status_code=403, detail="设备所属学校不可用")
+    classroom = _resolve_classroom(db, school.id, data.class_name)
+    _bind_device(db, device, classroom)
+    record_audit(
+        db,
+        None,
+        "设备",
+        "绑定",
+        f"设备「{device.name}」使用设备密钥重新绑定班级「{classroom.name}」",
+        school_id=school.id,
+        school_name=school.name,
+        actor_name="设备",
+    )
     try:
         db.commit()
     except IntegrityError as error:

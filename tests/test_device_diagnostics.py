@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import select
 
 from app.auth.security import hash_password
+from app.auth.device import hash_device_secret
 from app.database import get_db
 from app.main import app
 from app.models import (
@@ -56,24 +57,28 @@ def test_device_diagnostics_upload_upsert_and_admin_listing(db_session, client):
     classroom = Classroom(
         school_id=school.id, name="诊断测试班", code="diag_class", status="active"
     )
-    device = Device(serial_number="DIAG-DEVICE-001", name="诊断测试设备", status="active")
+    device = Device(serial_number="DIAG-DEVICE-001", name="诊断测试设备", status="active", secret_hash=hash_device_secret("diag-device-secret"))
     db_session.add_all([classroom, device])
     db_session.flush()
     db_session.add(DeviceBinding(device_id=device.id, classroom_id=classroom.id))
     db_session.commit()
 
+    headers = {"Authorization": "Bearer diag-device-secret"}
     first = client.post(
-        f"/devices/{device.id}/diagnostics?serial_number={device.serial_number}",
+        f"/devices/{device.id}/diagnostics",
+        headers=headers,
         json={"app_version": "1.0.3", "logs": "[12:00:00] 连接成功\n[12:00:01] WebSocket 已连接"},
     )
     assert first.status_code == 200, first.text
     wrong = client.post(
-        f"/devices/{device.id}/diagnostics?serial_number=wrong",
+        f"/devices/{device.id}/diagnostics",
+        headers={"Authorization": "Bearer wrong"},
         json={"app_version": "1.0.3", "logs": "x"},
     )
     assert wrong.status_code == 401
     second = client.post(
-        f"/devices/{device.id}/diagnostics?serial_number={device.serial_number}",
+        f"/devices/{device.id}/diagnostics",
+        headers=headers,
         json={"app_version": "1.0.4", "logs": "[12:05:00] 新日志\n[12:05:01] 连接断开，正在重连"},
     )
     assert second.status_code == 200, second.text

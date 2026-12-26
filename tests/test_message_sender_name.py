@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.auth.security import hash_password
+from app.auth.device import hash_device_secret
 from app.database import get_db
 from app.main import app
 from app.models import Classroom, Device, DeviceBinding, School, SchoolMembership, User
@@ -47,7 +48,7 @@ def setup(db):
     classroom = Classroom(
         school_id=school.id, name="发送人测试班", code="sender_class", status="active"
     )
-    device = Device(serial_number="SENDER-DEVICE-001", name="发送人测试设备", status="active")
+    device = Device(serial_number="SENDER-DEVICE-001", name="发送人测试设备", status="active", secret_hash=hash_device_secret("sender-device-secret"))
     db.add_all([classroom, device])
     db.flush()
     db.add(DeviceBinding(device_id=device.id, classroom_id=classroom.id, bound_by_user_id=admin.id))
@@ -92,7 +93,7 @@ def test_sender_name_default_history_and_pull_for_same_account_only(db_session, 
     assert listed[0]["sender_name"] == "王主任"
     assert listed[1]["sender_name"] == "班主任"
 
-    pulled = client.get(f"/devices/{device.id}/messages?serial_number={device.serial_number}")
+    pulled = client.get(f"/devices/{device.id}/messages", headers={"Authorization": "Bearer sender-device-secret"})
     assert pulled.status_code == 200, pulled.text
     names = {item["message_id"]: item["sender_name"] for item in pulled.json()["messages"]}
     assert names[first_id] == "班主任"

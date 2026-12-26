@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_session
+from app.auth.device import authenticate_device_token, device_secret_from_authorization
 from app.database import get_db
 from app.models import Classroom, Device, DeviceBinding, DeviceDiagnosticReport
 from app.routers.devices import get_school_admin
@@ -36,18 +37,11 @@ class DiagnosticReportCreate(BaseModel):
 def upload_device_diagnostics(
     device_id: int,
     data: DiagnosticReportCreate,
-    serial_number: str = Query(min_length=1, max_length=100),
+    request: Request,
     db: Session = Depends(get_db),
 ):
-    device = db.scalar(
-        select(Device).where(
-            Device.id == device_id,
-            Device.serial_number == serial_number,
-            Device.status == "active",
-        )
-    )
-    if device is None:
-        raise HTTPException(status_code=401, detail="设备认证失败")
+    token = device_secret_from_authorization(request.headers.get("authorization"))
+    device = authenticate_device_token(device_id, token, db)
     report = db.scalar(
         select(DeviceDiagnosticReport)
         .where(DeviceDiagnosticReport.device_id == device.id)

@@ -1,12 +1,11 @@
 import asyncio
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
+from app.auth.device import authenticate_device_token, device_secret_from_authorization
 from app.database import get_db
-from app.models import Device
 from app.websocket.manager import connect, disconnect
 
 router = APIRouter(tags=["Device WebSocket"])
@@ -16,18 +15,12 @@ router = APIRouter(tags=["Device WebSocket"])
 async def device_websocket(
     websocket: WebSocket,
     device_id: int,
-    serial_number: str = Query(min_length=1, max_length=100),
     db: Session = Depends(get_db),
 ):
-    device = db.scalar(
-        select(Device).where(
-            Device.id == device_id,
-            Device.serial_number == serial_number,
-            Device.status == "active",
-        )
-    )
-
-    if device is None:
+    token = device_secret_from_authorization(websocket.headers.get("authorization"))
+    try:
+        device = authenticate_device_token(device_id, token, db)
+    except HTTPException:
         await websocket.close(code=1008, reason="Device authentication failed")
         return
 
