@@ -6,7 +6,9 @@ from sqlalchemy import func, select
 from app.auth.security import hash_password
 from app.database import get_db
 from app.main import app
-from app.models import Device, DeviceBinding, DeviceEnrollmentCode, School, SchoolMembership, User
+from app.auth.device import hash_device_secret
+from app.services.retention import purge_orphan_legacy_devices
+from app.models import Classroom, Device, DeviceBinding, DeviceEnrollmentCode, School, SchoolMembership, User
 
 
 def _client(db_session):
@@ -180,3 +182,22 @@ def test_non_admin_cannot_generate_enrollment_code(db_session):
         assert client.post("/school/devices/enrollment-codes").status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+def test_orphan_legacy_devices_are_retired(db_session):
+    anonymous = Device(serial_number="LEGACY-ANON-1", name="无主旧设备", status="active")
+    secured = Device(serial_number="NEW-SECURED-1", name="新设备", status="active", secret_hash=hash_device_secret("new-secret"))
+    bound = Device(serial_number="LEGACY-BOUND-1", name="已绑定旧设备", status="active")
+    school = School(name="清理测试学校", code="CLEANUP_SCHOOL", status="active")
+    db_session.add_all([anonymous, secured, bound, school])
+    db_session.flush()
+    classroom = Classroom(school_id=school.id, name="清理测试班", code="cleanup-class", status="active")
+    db_session.add(classroom)
+    db_session.flush()
+    db_session.add(DeviceBinding(device_id=bound.id, classroom_id=classroom.id))
+    db_session.commit()
+    assert purge_orphan_legacy_devices(db_session) == 1
+    db_session.expire_all()
+    assert db_session.get(Device, anonymous.id).status == "deleted"
+    assert db_session.get(Device, secured.id).status == "active"
+    assert db_session.get(Device, bound.id).status == "active"
