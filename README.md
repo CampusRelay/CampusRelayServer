@@ -4,18 +4,25 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 
 ## 当前功能
 
-- FastAPI 应用入口：`app.main:app`
-- 健康检查：`GET /health`
-- 数据库健康检查：`GET /health/database`
-- 账号登录、会话、多校切换：`/auth/*`；最高管理员、服务器管理员可进入任一启用学校的学校工作台
-- 学校管理 API：`/api/schools`（具体请求/响应以 OpenAPI 文档为准）
-- 教师自助注册仅凭学校注册码；学校注册申请必须由服务器管理员人工审核
-- 三级管理员：最高管理员、服务器管理员、学校管理员；最高管理员专属的服务器管理员管理接口
-- 班级、成员、入班申请、设备绑定和消息投递 API
-- 设备在线状态初版：WebSocket 连接状态、`last_seen_at` 与 `ping`/`pong` 心跳（设备列表返回 `online`）
-- 平台账号管理：`/platform/users`，学校成员列表：`/school/members`
-- 数据库结构由 Alembic 迁移管理
-- GitHub Actions 使用 PostgreSQL 16 执行自动化测试
+- FastAPI 应用入口：`app.main:app`；健康检查 `GET /health`、数据库检查 `GET /health/database`
+- 账号登录、14 天服务端会话、多校切换：`/auth/*`；最高管理员、服务器管理员可进入任一启用学校的学校工作台
+- 三级管理员（最高管理员、服务器管理员、学校管理员）及学校普通成员（教师、学生）
+- 学校管理、学校注册申请审核、学校注册码（`schools.code`）与教师注册
+- 班级、成员、入班申请、班级创建申请与审核
+- 一次性设备安装码 + `device_secret` 设备认证；设备配置、绑定、消息、诊断、WebSocket
+- 消息中心：普通/重要/紧急通知，送达回执与客户端确认；超过 45 天的消息记录自动清理
+- 设备在线状态：WebSocket 连接状态、`last_seen_at`、`ping`/`pong` 心跳（设备列表返回 `online`）
+- 操作审计日志（`/api/audit-logs`）、设备诊断日志（`/school/device-diagnostics`）
+- 平台账号管理与学校成员管理
+- Alembic 数据库迁移；GitHub Actions 使用 PostgreSQL 16 执行自动化测试
+
+```text
+生产管理端  https://cr.orlyn.top
+下载中心    https://download.orlyn.top（自动同步最新客户端 Release）
+文档中心    https://docs.orlyn.top
+```
+
+当前发布版本：**v1.2.2**。下载站和文档中心的部署 workflow 也维护在本仓库的 `.github/workflows/`。
 
 ## 管理员与注册规则
 
@@ -26,9 +33,20 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - **学校注册码**：每所学校的 `schools.code` 是唯一的学校注册码，不再另设独立邀请码。教师注册只填写 `school_code` 定位学校，不再填写学校名称。
 - 空库首次运行 `python -m app.create_admin` 会创建最高管理员；已存在最高管理员后，该脚本创建的是服务器管理员。
 
+## 设备接入安全
+
+- 旧的公开学校列表与“学校密码”/序列号接入方式已移除；`GET /devices/schools` 和旧 setup_token 不再可用。
+- 学校管理员及有效学校成员可通过 `POST /school/devices/enrollment-codes` 生成一次性设备安装码：**6 位字母数字混合**、不区分大小写、网页端大写显示，15 分钟内有效且只能使用一次。
+- 客户端通过 `POST /devices/provision` 提交 `{enrollment_code, class_name}` 注册并绑定班级；`device_secret` 仅在注册成功响应中返回，数据库只保存哈希。
+- 设备配置、消息、确认、诊断和 WebSocket 统一使用 `Authorization: Bearer <device_secret>` 认证；无效安装码统一返回 400，同一 IP 15 分钟内 5 次失败后锁定 15 分钟（429）。
+- 同名班级匹配忽略大小写；一个班级仅允许一台有效绑定设备，更新到原班级是幂等操作，改绑到其他已占用班级返回 409。
+- 学校成员可生成安装码，但设备列表、绑定/解绑、删除和诊断仍仅学校管理员可用；设备被删除/停用后客户端会显示重新绑定提示。
+- 删除学校前必须先删除全部未删除班级；仅剩软删除班级时，删除学校会清理残留的消息、投递和设备绑定（审计日志保留）。
+- 启动及每小时运行的清理任务会处理无 `secret_hash` 的旧匿名未绑定设备。
+
 ## 技术要求
 
-- Python 3.12
+- Python 3.14
 - PostgreSQL 16（推荐；测试 CI 使用 PostgreSQL 16）
 - Linux 部署环境可运行 systemd
 - 生产服务监听 `127.0.0.1:8101`，由 Nginx 反向代理
@@ -38,7 +56,7 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 在仓库根目录执行：
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
