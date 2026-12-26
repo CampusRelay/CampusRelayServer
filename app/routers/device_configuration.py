@@ -74,7 +74,9 @@ def _configuration_response(device_id: int, db: Session) -> dict:
     }
 
 
-def _resolve_classroom(db: Session, school_id: int, class_name: str) -> Classroom:
+def _resolve_classroom(
+    db: Session, school_id: int, class_name: str, exclude_device_id: int | None = None
+) -> Classroom:
     classroom = db.scalar(
         select(Classroom).where(
             Classroom.school_id == school_id,
@@ -91,12 +93,13 @@ def _resolve_classroom(db: Session, school_id: int, class_name: str) -> Classroo
         )
         db.add(classroom)
         db.flush()
-    occupied = db.scalar(
-        select(DeviceBinding.id).where(
-            DeviceBinding.classroom_id == classroom.id,
-            DeviceBinding.unbound_at.is_(None),
-        ).limit(1)
+    occupied_query = select(DeviceBinding.id).where(
+        DeviceBinding.classroom_id == classroom.id,
+        DeviceBinding.unbound_at.is_(None),
     )
+    if exclude_device_id is not None:
+        occupied_query = occupied_query.where(DeviceBinding.device_id != exclude_device_id)
+    occupied = db.scalar(occupied_query.limit(1))
     if occupied is not None:
         raise HTTPException(status_code=409, detail="该班级已被占用")
     return classroom
@@ -237,7 +240,15 @@ def update_device_configuration(
     school = db.get(School, device.enrollment_school_id)
     if school is None or school.status != "active":
         raise HTTPException(status_code=403, detail="设备所属学校不可用")
-    classroom = _resolve_classroom(db, school.id, data.class_name)
+    classroom = _resolve_classroom(db, school.id, data.class_name, exclude_device_id=device.id)
+    active_binding = db.scalar(
+        select(DeviceBinding).where(
+            DeviceBinding.device_id == device.id,
+            DeviceBinding.unbound_at.is_(None),
+        )
+    )
+    if active_binding is not None and active_binding.classroom_id == classroom.id:
+        return _configuration_response(device.id, db)
     _bind_device(db, device, classroom)
     record_audit(
         db,

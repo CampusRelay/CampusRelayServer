@@ -120,6 +120,11 @@ def test_enrollment_code_is_single_use_and_device_secret_is_required(db_session)
 
         headers = {"Authorization": f"Bearer {secret}"}
         assert client.get(url, headers=headers).status_code == 200
+        same = client.put(url, headers=headers, json={"class_name": "一年级"})
+        assert same.status_code == 200, same.text
+        assert same.json()["classroom_id"] == data["classroom_id"]
+        db_session.expire_all()
+        assert db_session.scalar(select(func.count()).select_from(DeviceBinding).where(DeviceBinding.device_id == device_id, DeviceBinding.unbound_at.is_(None))) == 1
         moved = client.put(url, headers=headers, json={"class_name": "二年级"})
         assert moved.status_code == 200, moved.text
         assert moved.json()["classroom_name"] == "二年级"
