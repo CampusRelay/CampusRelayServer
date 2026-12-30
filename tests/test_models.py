@@ -26,6 +26,11 @@ EXPECTED_TABLES = {
     "message_user_preferences",
     "audit_logs",
     "device_diagnostic_reports",
+    "oauth_clients",
+    "oauth_authorization_codes",
+    "oauth_refresh_tokens",
+    "oauth_consents",
+    "oauth_revoked_tokens",
 }
 
 

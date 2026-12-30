@@ -14,6 +14,7 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - 设备在线状态：WebSocket 连接状态、`last_seen_at`、`ping`/`pong` 心跳（设备列表返回 `online`）
 - 操作审计日志（`/api/audit-logs`）、设备诊断日志（`/school/device-diagnostics`）
 - 平台账号管理与学校成员管理
+- 自带 OAuth 2.1 / OIDC 授权中心：CR 自己发 access token、refresh token 与 id_token，第三方应用用「CR 账号」登录（详见 `docs/oauth-authorization-server.md`）
 - Alembic 数据库迁移；GitHub Actions 使用 PostgreSQL 16 执行自动化测试
 
 ```text
@@ -43,6 +44,41 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - 学校成员可生成安装码，但设备列表、绑定/解绑、删除和诊断仍仅学校管理员可用；设备被删除/停用后客户端会显示重新绑定提示。
 - 删除学校前必须先删除全部未删除班级；仅剩软删除班级时，删除学校会清理残留的消息、投递和设备绑定（审计日志保留）。
 - 启动及每小时运行的清理任务会处理无 `secret_hash` 的旧匿名未绑定设备。
+
+## OAuth 授权中心（OAuth 2.1 + OIDC）
+
+CampusRelay 自身作为授权服务器：第三方应用不需要接入 GitHub 或其它身份提供方，直接把用户带到 CR 的同意页，用 CR 账号完成授权。
+
+- 授权码流程 + PKCE（仅 `S256`）；`state` 必填（≥8 字符）
+- 授权码 60 秒、一次性；access token 15 分钟；refresh token 30 天，轮换使用，检测到重放就撤销整条登录链
+- `openid` scope 开启 OIDC：同时返回 `id_token`，可按 `/.well-known/openid-configuration` 自动发现，用 `/oauth/jwks.json` 验签
+- scope 按用户在该校的角色自动裁剪（教师申请 `audit.read` 不会拿到），签发时再核一次权限
+- 客户端登记只对服务器管理员开放；`client_secret` 只在创建/轮换时返回一次，库里只存 sha256，轮换后旧密钥保留 24 小时
+- 回调地址逐字符比对，不匹配直接就地报错、不做任何重定向；注册前需通过域名归属校验（把 token 放到 `https://<域名>/.well-known/campusrelay-oauth-verify.txt`），仅最高管理员可跳过
+- 所有授权、签发、刷新、撤销、客户端变更都写进操作审计（`category = oauth`）
+- 原有 Cookie 会话登录完全不变；业务接口按需改成「Cookie 或 Bearer 均可」
+
+必需环境变量（写进 `/etc/campus-relay/server.env`）：
+
+```dotenv
+# HS256 兜底密钥（未配置 RSA 私钥时使用），至少 32 字节随机串
+OAUTH_TOKEN_SECRET=替换为随机长串
+# 推荐：RS256 私钥文件路径（PEM），配置后自动切到 RS256 并对外提供 JWKS
+OAUTH_RSA_PRIVATE_KEY_PATH=/etc/campus-relay/oauth-private.pem
+# 对外 issuer，也是 discovery 里的 base URL
+OAUTH_ISSUER=https://cr.orlyn.top
+# 未登录时的登录页地址，默认 https://cr.orlyn.top/login
+OAUTH_LOGIN_URL=https://cr.orlyn.top/login
+```
+
+生成 RSA 私钥并收紧权限：
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /etc/campus-relay/oauth-private.pem
+sudo chown root:user /etc/campus-relay/oauth-private.pem && sudo chmod 640 /etc/campus-relay/oauth-private.pem
+```
+
+主要端点：`GET /oauth/authorize`、`POST /oauth/authorize/decision`、`POST /oauth/token`、`POST /oauth/introspect`、`POST /oauth/revoke`、`GET /oauth/userinfo`、`GET /oauth/jwks.json`、`GET /.well-known/openid-configuration`、`GET /.well-known/oauth-authorization-server`，以及服务器管理员用的 `/oauth/clients`（列表、新建、修改、轮换密钥、吊销）与 `/oauth/domain-token`。
 
 ## 技术要求
 
@@ -186,6 +222,9 @@ sudo nano /etc/campus-relay/server.env
 
 ```dotenv
 DATABASE_URL=postgresql+psycopg://campusrelay_app:替换密码@127.0.0.1:5432/campusrelay
+OAUTH_TOKEN_SECRET=替换为随机长串
+OAUTH_RSA_PRIVATE_KEY_PATH=/etc/campus-relay/oauth-private.pem
+OAUTH_ISSUER=https://cr.orlyn.top
 ```
 
 生产数据库和数据库角色需要单独创建。完成后确认 `user` 可读该文件：

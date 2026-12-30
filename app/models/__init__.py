@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -642,3 +643,153 @@ class SchoolRegistrationRequest(Base):
         ForeignKey("schools.id", ondelete="SET NULL")
     )
     review_note: Mapped[str | None] = mapped_column(String(200))
+
+# ---------------------------------------------------------------------------
+# OAuth 授权中心（CampusRelay 作为 Authorization Server）
+# ---------------------------------------------------------------------------
+
+
+class OAuthClient(Base):
+    __tablename__ = "oauth_clients"
+    __table_args__ = (
+        UniqueConstraint("client_id", name="uq_oauth_clients_client_id"),
+        CheckConstraint(
+            "client_type IN ('confidential', 'public', 'first_party')",
+            name="ck_oauth_clients_type",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'suspended', 'revoked')",
+            name="ck_oauth_clients_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    # public 客户端（纯前端 / 桌面）不持有 secret
+    client_secret_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # 轮换时保留旧 secret 24 小时，避免接入方断线
+    previous_secret_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    previous_secret_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    homepage_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    client_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    redirect_uris: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    allowed_scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    allowed_origins: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    verified_domains: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default="active"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    secret_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthAuthorizationCode(Base):
+    __tablename__ = "oauth_authorization_codes"
+    __table_args__ = (
+        Index("ix_oauth_codes_expires_at", "expires_at"),
+    )
+
+    # 只存 sha256(code)，泄露数据库也拿不到可用的授权码
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=True
+    )
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    redirect_uri: Mapped[str] = mapped_column(String(300), nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_challenge_method: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="S256", server_default="S256"
+    )
+    # OIDC 的 nonce 随授权请求一起记下，签发 id_token 时原样回传
+    nonce: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthRefreshToken(Base):
+    __tablename__ = "oauth_refresh_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_oauth_refresh_token_hash"),
+        Index("ix_oauth_refresh_user_id", "user_id"),
+        Index("ix_oauth_refresh_family_id", "family_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 同一条登录链共用 family_id，检测到重放时整链撤销
+    family_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=True
+    )
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthConsent(Base):
+    __tablename__ = "oauth_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "client_id", "user_id", "school_id", name="uq_oauth_consent_scope"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=True
+    )
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthRevokedToken(Base):
+    __tablename__ = "oauth_revoked_tokens"
+    __table_args__ = (
+        Index("ix_oauth_revoked_tokens_expires_at", "expires_at"),
+    )
+
+    # access token 的 jti（或 sid:<family_id>），只保留到对应 token 自然过期为止
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

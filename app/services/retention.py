@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import Device, DeviceBinding, Message, MessageDelivery
+from app.services.oauth import purge_expired as purge_expired_oauth
 
 MESSAGE_RETENTION_DAYS = 45
 RETENTION_INTERVAL_SECONDS = 60 * 60
@@ -48,11 +49,15 @@ async def message_retention_loop(stop: asyncio.Event) -> None:
         try:
             with SessionLocal() as db:
                 removed = purge_expired_messages(db)
+                retired_devices = purge_orphan_legacy_devices(db)
+                purged_oauth = purge_expired_oauth(db)
+                db.commit()
             if removed:
                 logger.info("Removed %s messages older than %s days", removed, MESSAGE_RETENTION_DAYS)
-            retired_devices = purge_orphan_legacy_devices(db)
             if retired_devices:
                 logger.info("Retired %s orphan legacy devices", retired_devices)
+            if purged_oauth:
+                logger.info("Purged %s expired OAuth rows", purged_oauth)
         except Exception:
             logger.exception("Message retention sweep failed")
         try:

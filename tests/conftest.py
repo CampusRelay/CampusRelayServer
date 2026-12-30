@@ -14,6 +14,7 @@ from app import models  # noqa: F401
 
 # 仅供 pytest 使用，不得用于生产环境
 os.environ.setdefault("JOIN_CODE_PEPPER", "campusrelay-pytest-only-pepper")
+os.environ.setdefault("OAUTH_TOKEN_SECRET", "campusrelay-pytest-only-oauth-secret")
 
 
 @pytest.fixture(scope="session")
