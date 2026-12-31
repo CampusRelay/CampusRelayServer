@@ -80,6 +80,9 @@
     .download-button .arrow { font-size: 27px; line-height: 1; }
     .secondary { display: block; margin-top: 9px; color: var(--muted); text-align: center; font-size: 12px; text-decoration: none; }
     .secondary:hover { color: var(--primary); }
+.signing-note { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.signing-note a { color: var(--primary); text-decoration: none; }
+.signing-note a:hover { text-decoration: underline; }
     .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
     .meta div span { display: block; color: var(--muted); font-size: 10px; }
     .meta div strong { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; }
@@ -168,6 +171,7 @@
             <span class="arrow">↓</span>
           </a>
           <a class="secondary" id="githubLink" href="https://github.com/CampusRelay/CampusRelayClient/releases/latest" target="_blank" rel="noopener">从 GitHub 官方 Release 下载 ↗</a>
+          <p class="signing-note">本项目使用 <a href="https://signpath.io/" target="_blank" rel="noopener">SignPath.io</a> 提供的免费代码签名，证书由 <a href="https://signpath.org/" target="_blank" rel="noopener">SignPath Foundation</a> 签发；签名将在审核通过后启用，Windows 可能显示 SignPath Foundation 为发布者。<a href="https://github.com/CampusRelay/CampusRelayClient/blob/main/CODE_SIGNING.md" target="_blank" rel="noopener">代码签名政策</a> · <a href="https://github.com/CampusRelay/CampusRelayClient/blob/main/PRIVACY.md" target="_blank" rel="noopener">隐私政策</a></p>
           <div class="meta">
             <div><span>版本</span><strong id="metaVersion">v1.1.0</strong></div>
             <div><span>平台</span><strong>Windows x64</strong></div>
