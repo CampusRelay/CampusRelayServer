@@ -21,6 +21,9 @@ jobs:
           repository: CampusRelay/CampusRelayDocs
           ref: main
           path: docs
+      - name: Resolve Docs commit
+        working-directory: docs
+        run: echo "DOCS_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,8 +42,8 @@ jobs:
           cp -r public .next/standalone/public
           mkdir -p .next/standalone/.next
           cp -r .next/static .next/standalone/.next/static
-          tar -C .next/standalone -czf "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" .
-          ls -lh "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+          tar -C .next/standalone -czf "/tmp/campusrelay-docs-${DOCS_SHA}.tar.gz" .
+          ls -lh "/tmp/campusrelay-docs-${DOCS_SHA}.tar.gz"
       - name: Install cloudflared
         run: |
           curl -L --fail --silent --show-error -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
@@ -68,16 +71,16 @@ jobs:
           GH_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="docs-build-${GITHUB_SHA}"
-          gh release create "$TAG" -R CampusRelay/CampusRelayDocs --target main --title "Temporary docs build" --notes "Automated temporary transfer; safe to delete" "/tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+          TAG="docs-build-${DOCS_SHA}"
+          gh release create "$TAG" -R CampusRelay/CampusRelayDocs --target main --title "Temporary docs build" --notes "Automated temporary transfer; safe to delete" "/tmp/campusrelay-docs-${DOCS_SHA}.tar.gz"
       - name: Download bundle on server
         run: |
           set -euo pipefail
-          URL="https://github.com/CampusRelay/CampusRelayDocs/releases/download/docs-build-${GITHUB_SHA}/campusrelay-docs-${GITHUB_SHA}.tar.gz"
+          URL="https://github.com/CampusRelay/CampusRelayDocs/releases/download/docs-build-${DOCS_SHA}/campusrelay-docs-${DOCS_SHA}.tar.gz"
           ok=0
           for prefix in "https://gh-proxy.com/" "https://gh-proxy.org/" "https://gh.ddlc.top/" "https://ghfile.geekertao.top/" ""; do
             echo "downloading docs bundle via ${prefix:-GitHub official}"
-            if ssh -o ConnectTimeout=30 ssh.orlyn.top "curl -fL --connect-timeout 15 --max-time 240 --speed-time 20 --speed-limit 20000 -o /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz '${prefix}${URL}'"; then ok=1; break; fi
+            if ssh -o ConnectTimeout=30 ssh.orlyn.top "curl -fL --connect-timeout 15 --max-time 240 --speed-time 20 --speed-limit 20000 -o /tmp/campusrelay-docs-${DOCS_SHA}.tar.gz '${prefix}${URL}'"; then ok=1; break; fi
             echo "source failed, trying next"
           done
           test "$ok" = 1
@@ -105,7 +108,7 @@ jobs:
             if [ -n "${DOCS_STORE_KEY}" ]; then printf 'DOCS_STORE_KEY=%s\n' "$DOCS_STORE_KEY"; fi
           } | ssh ssh.orlyn.top 'umask 077; sudo tee /etc/campus-relay/docs-site.env >/dev/null; sudo chmod 600 /etc/campus-relay/docs-site.env'
       - name: Activate docs site
-        run: ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-docs-${GITHUB_SHA}.tar.gz" < docs/deploy/activate-docs.sh
+        run: ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${DOCS_SHA} /tmp/campusrelay-docs-${DOCS_SHA}.tar.gz" < docs/deploy/activate-docs.sh
       - name: Verify docs.orlyn.top
         run: |
           set -euo pipefail
@@ -119,4 +122,4 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
-        run: gh release delete "docs-build-${GITHUB_SHA}" -R CampusRelay/CampusRelayDocs --yes --cleanup-tag || true
+        run: gh release delete "docs-build-${DOCS_SHA}" -R CampusRelay/CampusRelayDocs --yes --cleanup-tag || true
