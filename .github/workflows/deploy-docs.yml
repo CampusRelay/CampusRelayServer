@@ -90,6 +90,8 @@ jobs:
           DOCS_SESSION_SECRET: ${{ secrets.DOCS_SESSION_SECRET }}
           DOCS_GITHUB_TOKEN: ${{ secrets.DOCS_GITHUB_TOKEN }}
           DOCS_STORE_KEY: ${{ secrets.DOCS_STORE_KEY }}
+          DOCS_OAUTH_CLIENT_ID: ${{ secrets.DOCS_OAUTH_CLIENT_ID }}
+          DOCS_OAUTH_CLIENT_SECRET: ${{ secrets.DOCS_OAUTH_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           test -n "$DOCS_ADMIN_PASSWORD"; test -n "$DOCS_SESSION_SECRET"; test -n "$DOCS_GITHUB_TOKEN"
@@ -106,6 +108,15 @@ jobs:
             # 可选：独立的仓库数据加密密钥（base64 的 32 字节）。不配时站点会用
             # DOCS_SESSION_SECRET 派生，同样能工作。
             if [ -n "${DOCS_STORE_KEY}" ]; then printf 'DOCS_STORE_KEY=%s\n' "$DOCS_STORE_KEY"; fi
+            # 主站登录（可选）：配了 client_id 站点登录页才会出现「使用主站登录」
+            if [ -n "${DOCS_OAUTH_CLIENT_ID}" ]; then
+              printf 'DOCS_OAUTH_CLIENT_ID=%s\n' "$DOCS_OAUTH_CLIENT_ID"
+              if [ -n "${DOCS_OAUTH_CLIENT_SECRET}" ]; then printf 'DOCS_OAUTH_CLIENT_SECRET=%s\n' "$DOCS_OAUTH_CLIENT_SECRET"; fi
+              printf 'DOCS_OAUTH_ISSUER=https://cr.orlyn.top\n'
+              printf 'DOCS_OAUTH_SCOPE=openid profile.read\n'
+              printf 'DOCS_OAUTH_REDIRECT_URI=https://docs.orlyn.top/api/admin/oauth/callback\n'
+              printf 'DOCS_PUBLIC_URL=https://docs.orlyn.top\n'
+            fi
           } | ssh ssh.orlyn.top 'umask 077; sudo tee /etc/campus-relay/docs-site.env >/dev/null; sudo chmod 600 /etc/campus-relay/docs-site.env'
       - name: Activate docs site
         run: ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${DOCS_SHA} /tmp/campusrelay-docs-${DOCS_SHA}.tar.gz" < docs/deploy/activate-docs.sh
