@@ -699,3 +699,127 @@ def test_oidc_flow_returns_id_token_and_jwks_verifies_it(db_session, client):
     assert claims["sub"] == str(owner.id)
     assert claims["iss"] == oauth_service.issuer()
     assert claims["school_id"] == school.id
+
+
+# ---------------------------------------------------------------------------
+# 单点登出与动态注册
+# ---------------------------------------------------------------------------
+
+
+def test_end_session_clears_cr_session_and_revokes_tokens(db_session, client):
+    oauth_client, tokens = _issue_tokens(db_session, client)
+    response = client.get(
+        "/oauth/end_session",
+        params={
+            "client_id": oauth_client.client_id,
+            "post_logout_redirect_uri": REDIRECT_URI,
+            "state": "logout123",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+    location = response.headers["location"]
+    assert location.startswith(REDIRECT_URI)
+    assert "state=logout123" in location
+
+    userinfo = client.get(
+        "/oauth/userinfo", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert userinfo.status_code == 401
+
+    # Cookie 会话已撤销：再次访问同意页会跳登录
+    again = client.get(
+        "/oauth/authorize",
+        params=authorize_params(oauth_client.client_id, "profile.read", challenge=pkce_pair()[1]),
+        follow_redirects=False,
+    )
+    assert again.status_code == 302
+    assert "/login" in again.headers["location"]
+
+
+def test_end_session_rejects_unregistered_post_logout_uri(db_session, client):
+    school = make_school(db_session, "OAUTH-SCH-010")
+    owner = make_user(db_session, "oauth_owner10")
+    join_school(db_session, owner, school, "owner")
+    login(db_session, client, owner, school.id)
+    oauth_client, _ = make_client(db_session)
+
+    response = client.get(
+        "/oauth/end_session",
+        params={
+            "client_id": oauth_client.client_id,
+            "post_logout_redirect_uri": "https://evil.example.net/bye",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+
+
+def test_dynamic_registration_confidential_requires_admin(db_session, client):
+    response = client.post(
+        "/oauth/register",
+        json={
+            "client_name": "匿名机密应用",
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "client_secret_post",
+        },
+    )
+    assert response.status_code == 403
+
+
+def test_dynamic_registration_rejects_unverified_domain(db_session, client, monkeypatch):
+    from app.routers import oauth as oauth_router
+
+    monkeypatch.setattr(oauth_router, "_verify_domain", lambda domain, token: False)
+    response = client.post(
+        "/oauth/register",
+        json={"client_name": "未验证应用", "redirect_uris": [REDIRECT_URI]},
+    )
+    assert response.status_code == 400
+    assert "归属校验" in response.json()["detail"]
+
+
+def test_dynamic_registration_public_client_after_domain_verification(db_session, client, monkeypatch):
+    from app.routers import oauth as oauth_router
+
+    monkeypatch.setattr(oauth_router, "_verify_domain", lambda domain, token: True)
+    response = client.post(
+        "/oauth/register",
+        json={
+            "client_name": "公开应用",
+            "redirect_uris": [REDIRECT_URI],
+            "scope": "openid profile.read school.read",
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["client_type"] == "public"
+    assert body["token_endpoint_auth_method"] == "none"
+    assert "client_secret" not in body
+    assert set(body["scope"].split()) == {"openid", "profile.read", "school.read"}
+    assert body["verified_domains"] == ["app.example.com"]
+
+
+def test_dynamic_registration_rejects_scopes_outside_self_service(db_session, client, monkeypatch):
+    from app.routers import oauth as oauth_router
+
+    monkeypatch.setattr(oauth_router, "_verify_domain", lambda domain, token: True)
+    response = client.post(
+        "/oauth/register",
+        json={
+            "client_name": "越权应用",
+            "redirect_uris": [REDIRECT_URI],
+            "scope": "audit.read",
+        },
+    )
+    assert response.status_code == 400
+    assert "audit.read" in response.json()["detail"]
+
+
+def test_jwks_is_available_without_configured_key():
+    """没有配置私钥时自动生成临时密钥，JWKS 不应为空。"""
+    from app.services import oauth_signing as signing
+
+    keys = signing.jwks()["keys"]
+    assert keys and keys[0]["kty"] == "RSA"
+    assert keys[0]["kid"] == signing.key_id()

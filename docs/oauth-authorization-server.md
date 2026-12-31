@@ -57,6 +57,8 @@ CampusRelay Server 自带 OAuth 2.1 + OpenID Connect 授权服务器。第三方
 | POST | `/oauth/domain-token` | 取域名归属校验 token（服务器管理员） |
 | GET/POST | `/oauth/clients` | 列出 / 新建客户端 |
 | PATCH/DELETE | `/oauth/clients/{client_id}` | 修改 / 吊销客户端 |
+| GET/POST | `/oauth/end_session` | RP 发起的单点登出：清会话 + 撤销该客户端的登录链 |
+| POST | `/oauth/register` | 动态客户端注册（RFC 7591 的受限实现） |
 | POST | `/oauth/clients/{client_id}/rotate-secret` | 轮换 secret，旧值保留 24 小时 |
 
 `/oauth/token` 支持 `client_secret_basic` 与 `client_secret_post` 两种客户端认证方式，错误按 RFC 6749 §5.2 返回 `{error, error_description}`，并带 `Cache-Control: no-store`。
@@ -83,8 +85,9 @@ CampusRelay Server 自带 OAuth 2.1 + OpenID Connect 授权服务器。第三方
 
 - 申请 scope 含 `openid` 时，`/oauth/token` 额外返回 `id_token`。`nonce` 随授权请求写入授权码记录，签发时原样回填。
 - `id_token` 的 `sub` 是 CR 用户 ID 的字符串形式，`aud` 是 `client_id`，另带 `school_id`、`role`、`username`。
-- 签名算法由环境决定：配置 `OAUTH_RSA_PRIVATE_KEY_PATH` 时用 RS256，`kid` 为公钥模数的 sha256 前缀，可被 `/oauth/jwks.json` 验证；未配置时退回 HS256（`OAUTH_TOKEN_SECRET`），此时 JWKS 为空数组，接入方只能做 introspection。
-- 暂未实现 `end_session_endpoint`（单点登出）与动态客户端注册。
+- 签名算法由环境决定：配置 `OAUTH_RSA_PRIVATE_KEY_PATH` 用长期私钥；没配时启动阶段自动生成临时 RSA 密钥（0600，进程退出即失效），`kid` 为公钥模数的 sha256 前缀，`/oauth/jwks.json` 始终可用。只有显式 `OAUTH_SIGNING_ALG=HS256` 才退回对称签名，此时 JWKS 为空数组、只能走 introspection。
+- 已实现 `end_session_endpoint`：`GET/POST /oauth/end_session`，支持 `client_id`、`post_logout_redirect_uri`（必须等于登记的回调地址）与 `state`；会撤销 CR 浏览器会话，并撤销该用户在该客户端下的登录链。
+- 已实现动态客户端注册：`POST /oauth/register` 接受 RFC 7591 风格的 JSON，匿名只能注册 `public`（强制 PKCE + 域名归属校验，scope 限 5 项），`confidential` 仍需平台管理员登记并发放 secret。
 
 ## 6. 令牌生命周期
 
@@ -142,7 +145,7 @@ DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/campusrelay_t
   python -m pytest tests/test_oauth.py -q
 ```
 
-`tests/test_oauth.py` 覆盖：发现文档与 JWKS、客户端登记权限、secret 轮换宽限、授权码 + PKCE 全流程、授权码重放、PKCE 校验失败、未登记回调不重定向、scope 按角色裁剪、无会话跳登录、`prompt=none`、已授权静默放行、刷新轮换与重放撤销整链、revoke / introspect、缺 scope 403、错误 secret、public 客户端强制 PKCE、OIDC id_token 与 nonce。
+`tests/test_oauth.py` 覆盖：发现文档与 JWKS（含未配私钥时自动密钥）、客户端登记权限、secret 轮换宽限、授权码 + PKCE 全流程、授权码重放、PKCE 校验失败、未登记回调不重定向、scope 按角色裁剪、无会话跳登录、`prompt=none`、已授权静默放行、刷新轮换与重放撤销整链、revoke / introspect、缺 scope 403、错误 secret、public 客户端强制 PKCE、OIDC id_token 与 nonce、单点登出撤销会话与令牌、登出回调地址校验、动态注册（匿名 public / 越权 scope / 未验证域名 / 机密需管理员）。
 
 ## 10. 安全清单
 
@@ -151,4 +154,5 @@ DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/campusrelay_t
 - 授权码、refresh token、client secret 只存哈希。
 - 客户端登记、密钥轮换、授权、签发、刷新、撤销全部写审计（`category = oauth`）。
 - access token 校验时复核用户状态、客户端状态、学校状态与成员角色，降权立即生效。
-- 签名私钥放在 `/etc/campus-relay/oauth-private.pem`（`root:user 640`），不随代码分发；`OAUTH_TOKEN_SECRET` 与数据库密码同级保管。
+- 签名私钥放在 `/etc/campus-relay/oauth-private.pem`（`root:user 640`），不随代码分发；`OAUTH_TOKEN_SECRET` 仅在使用 HS256 时需要，与数据库密码同级保管。
+- 登出会把 CR 会话和该客户端的登录链一起撤销；动态注册对匿名应用强制域名归属校验，避免任何人冒充回调地址。

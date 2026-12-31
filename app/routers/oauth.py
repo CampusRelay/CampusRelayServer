@@ -841,6 +841,180 @@ def userinfo(
 
 
 # ---------------------------------------------------------------------------
+# 单点登出（RP-Initiated Logout）
+# ---------------------------------------------------------------------------
+
+
+@router.api_route("/oauth/end_session", methods=["GET", "POST"], response_class=HTMLResponse)
+async def end_session(request: Request, db: Session = Depends(get_db)):
+    """应用侧登出：清掉 CR 的浏览器会话，并撤销该用户在该客户端下的登录链。"""
+    if request.method == "POST":
+        params = await _read_form(request)
+    else:
+        params = dict(request.query_params)
+
+    client_id = str(params.get("client_id", "") or "").strip()
+    post_logout = str(params.get("post_logout_redirect_uri", "") or "").strip()
+    state = str(params.get("state", "") or "").strip()
+
+    client: OAuthClient | None = None
+    if client_id:
+        client = db.scalar(select(OAuthClient).where(OAuthClient.client_id == client_id))
+        if client is None or client.status != "active":
+            return _notice_page("未知或已停用的应用", "该应用没有在 CampusRelay 登记，或已被停用。", 400)
+    if post_logout:
+        if client is None or post_logout not in (client.redirect_uris or []):
+            return _notice_page(
+                "登出后跳转地址不匹配",
+                "post_logout_redirect_uri 必须与该应用登记的回调地址一致。",
+                400,
+            )
+
+    session_row = _optional_session(request, db)
+    if session_row is not None:
+        session, user = session_row
+        session.revoked_at = datetime.now(timezone.utc)
+        revoked = (
+            oauth_service.revoke_user_client_tokens(db, user.id, client.client_id)
+            if client is not None
+            else oauth_service.revoke_user_tokens(db, user.id)
+        )
+        _audit(
+            db,
+            user=user,
+            action="oauth.logout",
+            detail=(
+                f"登出 client={(client.client_id if client else '（全部）')}，"
+                f"撤销 {revoked} 条登录链"
+            ),
+        )
+        db.commit()
+
+    if post_logout:
+        response = _redirect(post_logout, {"state": state or None})
+    else:
+        response = _notice_page("已退出登录", "CR 的登录状态已清除，可以关闭这个页面。", 200)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return response
+
+
+# ---------------------------------------------------------------------------
+# 动态客户端注册（RFC 7591 的受限实现）
+# ---------------------------------------------------------------------------
+
+# 自助注册只允许申请这几个权限；更大的范围必须由平台管理员登记后再开
+SELF_SERVICE_SCOPES = (
+    "openid",
+    "profile.read",
+    "school.read",
+    "classroom.read",
+    "device.read",
+)
+
+
+@router.post("/oauth/register", status_code=201)
+async def dynamic_client_registration(request: Request, db: Session = Depends(get_db)):
+    """公开客户端可以自助注册（要求域名归属校验），confidential 仍限平台管理员。"""
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    name = str(body.get("client_name", "") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="client_name 必填")
+    redirect_uris = body.get("redirect_uris") or []
+    if not isinstance(redirect_uris, list) or not redirect_uris:
+        raise HTTPException(status_code=400, detail="redirect_uris 必填且为数组")
+    redirect_uris = [str(uri).strip() for uri in redirect_uris]
+    try:
+        oauth_service.validate_redirect_uris(redirect_uris)
+    except OAuthError as error:
+        raise HTTPException(status_code=400, detail=error.description)
+
+    auth_method = str(body.get("token_endpoint_auth_method", "none") or "none").strip()
+    if auth_method not in {"none", "client_secret_basic", "client_secret_post"}:
+        raise HTTPException(status_code=400, detail="不支持的 token_endpoint_auth_method")
+    client_type = "public" if auth_method == "none" else "confidential"
+
+    session_row = _optional_session(request, db)
+    actor = session_row[1] if session_row else None
+    is_admin = bool(actor and is_active_platform_admin(db, actor.id))
+    if client_type == "confidential" and not is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="confidential 客户端必须由平台管理员登记；公开应用请用 token_endpoint_auth_method=none",
+        )
+
+    raw_scope = str(body.get("scope", "") or "").strip()
+    requested = raw_scope.split() or ["openid", "profile.read"]
+    unknown = set(requested) - set(SELF_SERVICE_SCOPES)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail="自助注册不支持这些 scope：" + "、".join(sorted(unknown)),
+        )
+
+    hosts = {host for host in _redirect_hosts(redirect_uris) if host}
+    verified: list[str] = []
+    for host in hosts:
+        if not _verify_domain(host, _domain_token(host)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"域名 {host} 未通过归属校验：请把 token 放到 https://{host}{DOMAIN_VERIFY_PATH}",
+            )
+        verified.append(host)
+
+    try:
+        client, secret = oauth_service.create_client(
+            db,
+            name=name[:80],
+            client_type=client_type,
+            redirect_uris=redirect_uris,
+            allowed_scopes=[scope for scope in SELF_SERVICE_SCOPES if scope in set(requested)],
+            description=str(body.get("client_uri") or "")[:500] or None,
+            homepage_url=str(body.get("client_uri") or "")[:300] or None,
+            verified_domains=verified,
+            owner_user_id=actor.id if actor else None,
+        )
+    except OAuthError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.description)
+
+    _audit(
+        db,
+        user=actor,
+        actor_name=actor.display_name if actor else "self-registered",
+        action="oauth.client.register",
+        detail=(
+            f"动态注册 {client.client_id}（{client.name}，{client.client_type}，"
+            f"scope={' '.join(client.allowed_scopes)}）"
+        ),
+    )
+    db.commit()
+
+    payload = {
+        "client_id": client.client_id,
+        "client_id_issued_at": int(client.created_at.timestamp()),
+        "client_name": client.name,
+        "client_type": client.client_type,
+        "redirect_uris": client.redirect_uris,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": auth_method,
+        "scope": oauth_service.scope_text(
+            (["openid"] if "openid" in requested else []) + client.allowed_scopes
+        ),
+        "verified_domains": client.verified_domains,
+    }
+    if secret:
+        payload["client_secret"] = secret
+        payload["client_secret_expires_at"] = 0
+    return payload
+
+
+# ---------------------------------------------------------------------------
 # 元数据
 # ---------------------------------------------------------------------------
 
@@ -855,9 +1029,15 @@ def _discovery_payload() -> dict:
         "revocation_endpoint": base + "/oauth/revoke",
         "userinfo_endpoint": base + "/oauth/userinfo",
         "jwks_uri": base + "/oauth/jwks.json",
+        "registration_endpoint": base + "/oauth/register",
+        "end_session_endpoint": base + "/oauth/end_session",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
-        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "token_endpoint_auth_methods_supported": [
+            "client_secret_post",
+            "client_secret_basic",
+            "none",
+        ],
         "code_challenge_methods_supported": ["S256"],
         "scopes_supported": ["openid", *oauth_service.SCOPE_ORDER],
         "subject_types_supported": ["public"],

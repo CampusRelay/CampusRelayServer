@@ -6,9 +6,11 @@
   签名交给系统自带的 OpenSSL 完成（`openssl dgst -sha256 -sign`），验签用
   RSA 公钥运算（e=65537）在进程内完成，约 1ms。公钥通过 `/oauth/jwks.json` 公开，
   第三方不需要共享任何密钥就能验签。
-- **HS256**（仅本地调试）：没配私钥时退化成对称签名，所有服务共用
-  `OAUTH_TOKEN_SECRET`。这样部署方不至于因为缺配置起不来，但它不适合对外，
-  discovery 文档里会如实只声明 HS256。
+- **临时密钥**（零配置）：既没配私钥、也没有显式指定 `OAUTH_SIGNING_ALG=HS256`
+  时，进程启动时用 `openssl genpkey` 生成一把临时 RSA 私钥（0600）并对外提供
+  JWKS，保证第三方验签链路随时可用；重启后令牌失效，生产仍应挂长期私钥。
+- **HS256**（仅本地调试，需显式 `OAUTH_SIGNING_ALG=HS256`）：对称签名，所有服务
+  共用 `OAUTH_TOKEN_SECRET`，此时 JWKS 为空数组，只能走 introspection。
 """
 
 from __future__ import annotations
@@ -17,15 +19,20 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import subprocess
+import tempfile
 import threading
 from datetime import datetime, timezone
 
 from app.services.oauth_errors import OAuthError
 
+logger = logging.getLogger(__name__)
+
 _LOCK = threading.Lock()
 _CACHE: dict[str, object] = {}
+_EPHEMERAL_PATH: str | None = None
 
 # SHA-256 的 DigestInfo 前缀（RFC 8017 §9.2 注 1）
 _SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
@@ -46,8 +53,56 @@ def hs_secret() -> str:
     return secret
 
 
+def _hs256_forced() -> bool:
+    return os.getenv("OAUTH_SIGNING_ALG", "").strip().upper() == "HS256"
+
+
+def _ephemeral_key_path() -> str:
+    """没配私钥时自动生成一把进程内 RSA 密钥，保证 JWKS 永远可用。
+
+    密钥写到临时文件（权限 600），进程退出即随临时目录回收；令牌在重启后失效，
+    所以生产环境仍然应该挂一份长期私钥到 `OAUTH_RSA_PRIVATE_KEY_PATH`。
+    """
+    global _EPHEMERAL_PATH
+    with _LOCK:
+        if _EPHEMERAL_PATH and os.path.exists(_EPHEMERAL_PATH):
+            return _EPHEMERAL_PATH
+        directory = tempfile.mkdtemp(prefix="campusrelay-oauth-")
+        path = os.path.join(directory, "oauth-private.pem")
+        result = subprocess.run(
+            [
+                "openssl", "genpkey",
+                "-algorithm", "RSA",
+                "-pkeyopt", "rsa_keygen_bits:2048",
+                "-out", path,
+            ],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if result.returncode != 0 or not os.path.exists(path):
+            raise OAuthError(
+                "server_error",
+                "未配置 OAUTH_RSA_PRIVATE_KEY_PATH 且无法自动生成临时密钥："
+                + result.stderr.decode("utf-8", "ignore").strip()[:200],
+                status_code=500,
+            )
+        os.chmod(path, 0o600)
+        _EPHEMERAL_PATH = path
+        logger.warning(
+            "OAUTH_RSA_PRIVATE_KEY_PATH 未配置，已生成进程内临时 RSA 密钥（重启后令牌全部失效）：%s",
+            path,
+        )
+        return path
+
+
 def rsa_key_path() -> str:
-    return os.getenv("OAUTH_RSA_PRIVATE_KEY_PATH", "").strip()
+    configured = os.getenv("OAUTH_RSA_PRIVATE_KEY_PATH", "").strip()
+    if configured:
+        return configured
+    if _hs256_forced():
+        return ""
+    return _ephemeral_key_path()
 
 
 def algorithm() -> str:

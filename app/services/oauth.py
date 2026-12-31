@@ -603,6 +603,23 @@ def revoke_user_tokens(db: Session, user_id: int) -> int:
     return len(families)
 
 
+def revoke_user_client_tokens(db: Session, user_id: int, client_id: str) -> int:
+    """撤销某个用户对某个客户端的全部登录链（登出时用）。"""
+    families = {
+        row[0]
+        for row in db.execute(
+            select(OAuthRefreshToken.family_id).where(
+                OAuthRefreshToken.user_id == user_id,
+                OAuthRefreshToken.client_id == client_id,
+                OAuthRefreshToken.revoked_at.is_(None),
+            )
+        ).all()
+    }
+    for family_id in families:
+        revoke_family(db, family_id)
+    return len(families)
+
+
 def revoke_access_token(db: Session, claims: dict) -> None:
     expires_at = datetime.fromtimestamp(float(claims["exp"]), tz=timezone.utc)
     db.merge(OAuthRevokedToken(jti=str(claims["jti"]), expires_at=expires_at))

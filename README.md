@@ -61,10 +61,10 @@ CampusRelay 自身作为授权服务器：第三方应用不需要接入 GitHub 
 必需环境变量（写进 `/etc/campus-relay/server.env`）：
 
 ```dotenv
-# HS256 兜底密钥（未配置 RSA 私钥时使用），至少 32 字节随机串
-OAUTH_TOKEN_SECRET=替换为随机长串
 # 推荐：RS256 私钥文件路径（PEM），配置后自动切到 RS256 并对外提供 JWKS
 OAUTH_RSA_PRIVATE_KEY_PATH=/etc/campus-relay/oauth-private.pem
+# 未配私钥时的兜底密钥：仅在显式 OAUTH_SIGNING_ALG=HS256 时才使用
+OAUTH_TOKEN_SECRET=替换为随机长串
 # 对外 issuer，也是 discovery 里的 base URL
 OAUTH_ISSUER=https://cr.orlyn.top
 # 未登录时的登录页地址，默认 https://cr.orlyn.top/login
@@ -78,7 +78,11 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /etc/campus-re
 sudo chown root:user /etc/campus-relay/oauth-private.pem && sudo chmod 640 /etc/campus-relay/oauth-private.pem
 ```
 
-主要端点：`GET /oauth/authorize`、`POST /oauth/authorize/decision`、`POST /oauth/token`、`POST /oauth/introspect`、`POST /oauth/revoke`、`GET /oauth/userinfo`、`GET /oauth/jwks.json`、`GET /.well-known/openid-configuration`、`GET /.well-known/oauth-authorization-server`，以及服务器管理员用的 `/oauth/clients`（列表、新建、修改、轮换密钥、吊销）与 `/oauth/domain-token`。
+主要端点：`GET /oauth/authorize`、`POST /oauth/authorize/decision`、`POST /oauth/token`、`POST /oauth/introspect`、`POST /oauth/revoke`、`GET /oauth/userinfo`、`GET /oauth/jwks.json`、`GET /oauth/end_session`（单点登出）、`POST /oauth/register`（动态注册）、`GET /.well-known/openid-configuration`、`GET /.well-known/oauth-authorization-server`，以及服务器管理员用的 `/oauth/clients`（列表、新建、修改、轮换密钥、吊销）与 `/oauth/domain-token`。
+
+- **密钥**：配了 `OAUTH_RSA_PRIVATE_KEY_PATH` 就用长期私钥；没配时进程启动会自动生成一把临时 RSA 密钥（0600，重启后令牌失效），`/oauth/jwks.json` 始终有公钥。只有显式 `OAUTH_SIGNING_ALG=HS256` 才退回对称签名，此时 JWKS 为空、只能走 introspection。
+- **单点登出**：`GET/POST /oauth/end_session` 清掉 CR 的浏览器会话，并撤销该用户在该客户端下的整条登录链；带 `post_logout_redirect_uri` 时会校验必须是登记的回调地址。
+- **动态注册**：`POST /oauth/register` 支持匿名注册 `public` 客户端（必须通过域名归属校验，scope 限 `openid`/`profile.read`/`school.read`/`classroom.read`/`device.read`）；`confidential` 客户端仍需平台管理员登记。
 
 ## 技术要求
 
