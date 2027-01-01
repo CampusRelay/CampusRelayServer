@@ -33,6 +33,12 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - **学校注册码**：每所学校的 `schools.code` 是唯一的学校注册码，不再另设独立邀请码。教师注册只填写 `school_code` 定位学校，不再填写学校名称。
 - 空库首次运行 `python -m app.create_admin` 会创建最高管理员；已存在最高管理员后，该脚本创建的是服务器管理员。
 
+### 登录与修改密码
+
+- `POST /auth/login` 账号（`username`）+ 密码登录，成功后发 14 天有效期的会话 Cookie。
+- `POST /auth/password` 任何已登录用户改自己的密码，需要 `{current_password, new_password}`：验原密码 → 校验强度 → 默认把**其他设备**的会话全部作废（当前设备不受影响），可选 `logout_other_sessions: false` 保留。审计记一条「账号 / 修改密码」。
+- 强度规则（`app.auth.security.validate_password_strength`）：8–128 位、至少 4 种不同字符、不在常见弱口令表里、不含自己的登录账号、首尾无空格。管理员给别人重置密码仍走学校/服务器管理员接口，改密后对方全部会话失效。
+
 ## 设备接入安全
 
 - 旧的公开学校列表与“学校密码”/序列号接入方式已移除；`GET /devices/schools` 和旧 setup_token 不再可用。
