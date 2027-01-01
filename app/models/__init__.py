@@ -642,3 +642,132 @@ class SchoolRegistrationRequest(Base):
         ForeignKey("schools.id", ondelete="SET NULL")
     )
     review_note: Mapped[str | None] = mapped_column(String(200))
+
+class Plugin(Base):
+    """第三方插件（例如文档站、班级工具）在平台登记的定义。"""
+
+    __tablename__ = "plugins"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_plugins_slug"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(50), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
+    homepage_url: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=text("''")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default="active"
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(),
+        onupdate=func.now(), nullable=False
+    )
+
+    bindings: Mapped[list["PluginBinding"]] = relationship(
+        back_populates="plugin", cascade="all, delete-orphan"
+    )
+
+
+class PluginBinding(Base):
+    """某个插件实例绑定到一所学校；插件用绑定令牌心跳保活。"""
+
+    __tablename__ = "plugin_bindings"
+    __table_args__ = (
+        UniqueConstraint("plugin_id", "instance_id", name="uq_plugin_bindings_plugin_instance"),
+        UniqueConstraint("token_hash", name="uq_plugin_bindings_token_hash"),
+        UniqueConstraint("device_id", name="uq_plugin_bindings_device_id"),
+        CheckConstraint(
+            "status IN ('active', 'revoked')", name="ck_plugin_bindings_status"
+        ),
+        Index("ix_plugin_bindings_school_id", "school_id"),
+        Index("ix_plugin_bindings_last_heartbeat", "last_heartbeat_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plugin_id: Mapped[int] = mapped_column(
+        ForeignKey("plugins.id", ondelete="CASCADE"), nullable=False
+    )
+    school_id: Mapped[int] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
+    )
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 插件实例同时是一条 device 记录（device_type='plugin'），因此能像客户端一样收消息、走 WebSocket
+    device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL")
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_hint: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="", server_default=text("''")
+    )
+    version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=text("''")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default="active"
+    )
+    bound_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    bound_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ip_hash: Mapped[str | None] = mapped_column(String(64))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(),
+        onupdate=func.now(), nullable=False
+    )
+
+    plugin: Mapped["Plugin"] = relationship(back_populates="bindings")
+
+
+class PluginBindingCode(Base):
+    """一次性绑定码：学校管理员签发，插件用它换取绑定令牌。"""
+
+    __tablename__ = "plugin_binding_codes"
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="uq_plugin_binding_codes_code_hash"),
+        Index("ix_plugin_binding_codes_school_id", "school_id"),
+        Index("ix_plugin_binding_codes_expires_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plugin_id: Mapped[int] = mapped_column(
+        ForeignKey("plugins.id", ondelete="CASCADE"), nullable=False
+    )
+    school_id: Mapped[int] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_by_binding_id: Mapped[int | None] = mapped_column(
+        ForeignKey("plugin_bindings.id", ondelete="SET NULL")
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
