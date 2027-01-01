@@ -1,15 +1,24 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_session, is_active_platform_admin
 from app.database import get_db
-from app.models import Device, DeviceBinding, Classroom, School, SchoolMembership
+from app.models import (
+    Classroom,
+    Device,
+    DeviceBinding,
+    Plugin,
+    PluginBinding,
+    School,
+    SchoolMembership,
+)
 from app.schemas.devices import DeviceCreate, DeviceBind
 from app.services.audit import record_audit
+from app.services.plugins import binding_status, utc_now
 from app.websocket.manager import close_device, is_device_online
 
 router = APIRouter(tags=["School Devices"])
@@ -88,11 +97,41 @@ def get_school_classroom(db, classroom_id, school_id):
     return classroom
 
 
+
+def _plugin_meta(db, device_ids):
+    """把插件实例的设备记录补上插件信息：哪个插件、哪个实例、心跳状态怎么样。"""
+    if not device_ids:
+        return {}
+
+    rows = db.execute(
+        select(PluginBinding, Plugin)
+        .join(Plugin, Plugin.id == PluginBinding.plugin_id)
+        .where(PluginBinding.device_id.in_(device_ids))
+    ).all()
+    now = utc_now()
+    result = {}
+    for binding, plugin in rows:
+        result[binding.device_id] = {
+            "binding_id": binding.id,
+            "slug": plugin.slug,
+            "name": plugin.name,
+            "instance_id": binding.instance_id,
+            "version": binding.version,
+            "status": binding_status(binding, now),
+            "last_heartbeat_at": (
+                binding.last_heartbeat_at.isoformat() if binding.last_heartbeat_at else None
+            ),
+        }
+    return result
+
+
 @router.get("/school/devices")
 def list_devices(
+    kind: str | None = Query(default=None, pattern="^(device|plugin)$"),
     current=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
+    """`kind=plugin` 只看插件实例，`kind=device` 只看普通客户端，不传则全部。"""
     _, school_id = get_school_admin(current, db)
 
     rows = db.execute(
@@ -159,6 +198,15 @@ def list_devices(
         }
         for device in unbound_devices
     ]
+
+    plugin_meta = _plugin_meta(db, [item["id"] for item in devices])
+    for item in devices:
+        meta = plugin_meta.get(item["id"])
+        item["kind"] = "plugin" if meta is not None or item["device_type"] == "plugin" else "device"
+        item["plugin"] = meta
+
+    if kind is not None:
+        devices = [item for item in devices if item["kind"] == kind]
 
     return {"status": "ok", "total": len(devices), "devices": devices}
 

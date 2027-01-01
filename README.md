@@ -69,6 +69,16 @@ wss://cr.orlyn.top/devices/{device_id}/ws   # Header: Authorization: Bearer crp_
 - 一个班级只允许一台有效客户端（`uq_device_one_active_classroom_binding`），班里已有显示设备时返回 409，插件无法抢占。
 - 心跳会同步刷新 `devices.last_seen_at`，所以设备列表里同样显示在线；解绑会把这条客户端身份置为 `inactive` 并清空 `secret_hash`，旧令牌对插件接口和客户端接口同时失效（401）。
 
+**设备列表里的插件分组**
+
+`GET /school/devices` 每台设备多了 `kind`（`device` / `plugin`）和 `plugin` 字段（插件 slug、名称、实例、版本、心跳状态、`last_heartbeat_at`）；带 `kind=plugin` 或 `kind=device` 只返回对应分组，方便学校在后台把「显示客户端」和「插件实例」分开看：
+
+```bash
+curl -H "Authorization: Bearer <会话令牌>" "https://cr.orlyn.top/school/devices?kind=plugin"
+```
+
+插件实例同时有两套在线信号：`online` 表示 WebSocket 是否连着，`plugin.status` 来自心跳，后台按后者判断插件是否失联。
+
 **心跳与在线判定**
 
 - `heartbeat_interval = 30` 秒，`heartbeat_timeout = 90` 秒；`last_heartbeat_at` 超过 90 秒没更新即判定 `offline`，状态在查询时实时计算，不依赖后台任务。

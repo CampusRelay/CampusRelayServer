@@ -490,3 +490,33 @@ def test_heartbeat_refreshes_device_last_seen(
 
     db_session.refresh(device)
     assert device.last_seen_at is not None
+
+
+def test_device_list_groups_plugins(client, platform_admin, school_admin, db_session):
+    login(client, "plugin_root")
+    plugin = create_plugin(client)
+    login(client, "plugin_school_admin")
+    classroom = db_session.scalar(
+        select(Classroom).where(Classroom.code == "PLUGIN_CLASS_01")
+    )
+    assert bind(client, issue_code(client, plugin["plugin_id"]), classroom_id=classroom.id).status_code == 200
+
+    login(client, "plugin_school_admin")
+    listing = client.get("/school/devices")
+    assert listing.status_code == 200
+    devices = listing.json()["devices"]
+    assert len(devices) == 1
+    assert devices[0]["kind"] == "plugin"
+    assert devices[0]["plugin"]["slug"] == "docs-site"
+    assert devices[0]["plugin"]["instance_id"] == "docs-instance-001"
+    assert devices[0]["plugin"]["status"] == "online"
+
+    only_plugins = client.get("/school/devices?kind=plugin")
+    assert only_plugins.status_code == 200
+    assert only_plugins.json()["total"] == 1
+
+    only_devices = client.get("/school/devices?kind=device")
+    assert only_devices.status_code == 200
+    assert only_devices.json()["total"] == 0
+
+    assert client.get("/school/devices?kind=bogus").status_code == 422
