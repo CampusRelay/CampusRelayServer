@@ -26,6 +26,9 @@ EXPECTED_TABLES = {
     "message_user_preferences",
     "audit_logs",
     "device_diagnostic_reports",
+    "plugins",
+    "plugin_bindings",
+    "plugin_binding_codes",
 }
 
 

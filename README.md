@@ -13,6 +13,7 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - 消息中心：普通/重要/紧急通知，送达回执与客户端确认；超过 45 天的消息记录自动清理
 - 设备在线状态：WebSocket 连接状态、`last_seen_at`、`ping`/`pong` 心跳（设备列表返回 `online`）
 - 操作审计日志（`/api/audit-logs`）、设备诊断日志（`/school/device-diagnostics`）
+- 插件体系：平台登记插件、学校签发绑定码、插件换取绑定令牌并心跳保活（`/plugins*`、`/school/plugins*`）
 - 平台账号管理与学校成员管理
 - Alembic 数据库迁移；GitHub Actions 使用 PostgreSQL 16 执行自动化测试
 
@@ -43,6 +44,81 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 - 学校成员可生成安装码，但设备列表、绑定/解绑、删除和诊断仍仅学校管理员可用；设备被删除/停用后客户端会显示重新绑定提示。
 - 删除学校前必须先删除全部未删除班级；仅剩软删除班级时，删除学校会清理残留的消息、投递和设备绑定（审计日志保留）。
 - 启动及每小时运行的清理任务会处理无 `secret_hash` 的旧匿名未绑定设备。
+
+## 插件体系
+
+第三方服务（文档站、班级工具等）通过「登记 → 签发绑定码 → 换令牌 → 心跳」接入，平台能实时看到哪些学校的哪个插件在线。
+
+**三段流程**
+
+1. **平台登记插件**（服务器管理员）：`POST /plugins`，`slug` 唯一，例如 `docs-site`；`PATCH /plugins/{id}` 改名称、主页或 `active`/`disabled`。
+2. **学校签发绑定码**（学校管理员）：`POST /school/plugins/bind-codes` 传 `plugin_id`，返回 **6 位字母数字混合**绑定码，15 分钟有效、只能换一次令牌；同一码被反复使用超过 5 次作废。
+3. **插件绑定并保活**：`POST /plugins/bind` 提交 `{code, instance_id, version}`，换回 `crp_` 开头的绑定令牌；之后每 30 秒 `POST /plugins/heartbeat`。
+
+**心跳与在线判定**
+
+- `heartbeat_interval = 30` 秒，`heartbeat_timeout = 90` 秒；`last_heartbeat_at` 超过 90 秒没更新即判定 `offline`，状态在查询时实时计算，不依赖后台任务。
+- 绑定、心跳返回同一个 `heartbeat_interval` / `heartbeat_timeout`，插件按响应里的值调整节奏即可，不用写死。
+- 三个状态：`online`（90 秒内有心跳）、`offline`（超过 90 秒）、`revoked`（学校解绑）。
+
+**接口一览**
+
+| 接口 | 权限 | 说明 |
+| --- | --- | --- |
+| `POST /plugins` / `GET /plugins` / `PATCH /plugins/{id}` | 服务器管理员 | 登记、列表（带绑定数/在线数）、改状态 |
+| `POST /school/plugins/bind-codes` | 学校管理员 | 签发一次性绑定码 |
+| `GET /school/plugins` | 学校管理员 | 本校绑定列表，含 `online` 统计 |
+| `POST /school/plugins/bindings/{id}/revoke` | 学校管理员 | 解绑，令牌立即失效 |
+| `POST /plugins/bind` | 无需登录，凭绑定码 | 换取绑定令牌（仅返回一次） |
+| `POST /plugins/heartbeat` | 绑定令牌 | 上报版本、刷新在线状态 |
+| `GET /plugins/me` | 绑定令牌 | 自查绑定信息、学校名、插件信息 |
+
+**安全约定**
+
+- 绑定码只存 HMAC 摘要（带 `JOIN_CODE_PEPPER`），绑定令牌同样只存摘要，库里没有明文；列表只展示 `crp_AbCd…` 形式的提示串。
+- 同一个 `plugin_id + instance_id` 只允许一条有效绑定：重复换令牌返回 409，需先解绑；解绑后同一实例可重新绑定，旧令牌立即 401。
+- 凭令牌调用遇到 `403`（插件被停用或绑定被解除）应停止重试并提示重新绑定，不要继续按间隔请求。
+- 绑定、解绑、登记、签发绑定码都写审计（分类「插件」），绑定记录里有实例标识与版本号。
+
+**Python 客户端示例**
+
+```python
+import time
+
+import httpx
+
+BASE = "https://cr.orlyn.top"
+
+
+def bind(code: str, instance_id: str, version: str = "1.0.0") -> str:
+    response = httpx.post(
+        f"{BASE}/plugins/bind",
+        json={"code": code, "instance_id": instance_id, "version": version},
+        timeout=10,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    return payload["token"], payload["heartbeat_interval"]
+
+
+def heartbeat_loop(token: str, interval: int, version: str = "1.0.0") -> None:
+    while True:
+        try:
+            response = httpx.post(
+                f"{BASE}/plugins/heartbeat",
+                json={"version": version},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=10,
+            )
+        except httpx.HTTPError:
+            time.sleep(interval)
+            continue
+        if response.status_code in (401, 403):
+            raise SystemExit("绑定已失效，需要重新绑定：" + response.text)
+        if response.ok:
+            interval = response.json().get("heartbeat_interval", interval)
+        time.sleep(interval)
+```
 
 ## 技术要求
 
