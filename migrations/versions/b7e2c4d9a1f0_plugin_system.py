@@ -39,6 +39,7 @@ def upgrade() -> None:
         sa.Column('plugin_id', sa.Integer(), nullable=False),
         sa.Column('school_id', sa.Integer(), nullable=False),
         sa.Column('instance_id', sa.String(length=64), nullable=False),
+        sa.Column('device_id', sa.Integer(), nullable=True),
         sa.Column('token_hash', sa.String(length=64), nullable=False),
         sa.Column('token_hint', sa.String(length=16), server_default=sa.text("''"), nullable=False),
         sa.Column('version', sa.String(length=32), server_default=sa.text("''"), nullable=False),
@@ -53,12 +54,14 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.CheckConstraint("status IN ('active', 'revoked')", name='ck_plugin_bindings_status'),
         sa.ForeignKeyConstraint(['bound_by_user_id'], ['users.id'], name='fk_plugin_bindings_bound_by_user_id', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['device_id'], ['devices.id'], name='fk_plugin_bindings_device_id', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['plugin_id'], ['plugins.id'], name='fk_plugin_bindings_plugin_id', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['revoked_by_user_id'], ['users.id'], name='fk_plugin_bindings_revoked_by_user_id', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['school_id'], ['schools.id'], name='fk_plugin_bindings_school_id', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('plugin_id', 'instance_id', name='uq_plugin_bindings_plugin_instance'),
         sa.UniqueConstraint('token_hash', name='uq_plugin_bindings_token_hash'),
+        sa.UniqueConstraint('device_id', name='uq_plugin_bindings_device_id'),
     )
     op.create_index('ix_plugin_bindings_school_id', 'plugin_bindings', ['school_id'])
     op.create_index('ix_plugin_bindings_last_heartbeat', 'plugin_bindings', ['last_heartbeat_at'])

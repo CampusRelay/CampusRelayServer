@@ -53,7 +53,21 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 
 1. **平台登记插件**（服务器管理员）：`POST /plugins`，`slug` 唯一，例如 `docs-site`；`PATCH /plugins/{id}` 改名称、主页或 `active`/`disabled`。
 2. **学校签发绑定码**（学校管理员）：`POST /school/plugins/bind-codes` 传 `plugin_id`，返回 **6 位字母数字混合**绑定码，15 分钟有效、只能换一次令牌；同一码被反复使用超过 5 次作废。
-3. **插件绑定并保活**：`POST /plugins/bind` 提交 `{code, instance_id, version}`，换回 `crp_` 开头的绑定令牌；之后每 30 秒 `POST /plugins/heartbeat`。
+3. **插件绑定并保活**：`POST /plugins/bind` 提交 `{code, instance_id, version, classroom_id?}`，换回 `crp_` 开头的令牌；之后每 30 秒 `POST /plugins/heartbeat`。
+
+**绑定即获得客户端身份**
+
+绑定成功的同时会创建（或复用）一条 `devices` 记录：`device_type='plugin'`、`serial_number='plugin:<slug>:<instance 摘要>'`、`enrollment_school_id` 指向该学校，令牌摘要与 `devices.secret_hash` 一致。因此这个令牌既是插件令牌，也是客户端凭证，可以直接调客户端接口：
+
+```bash
+curl -H "Authorization: Bearer crp_…" https://cr.orlyn.top/devices/{device_id}/messages
+# 也可以连 WebSocket
+wss://cr.orlyn.top/devices/{device_id}/ws   # Header: Authorization: Bearer crp_…
+```
+
+- `classroom_id` 可选：给了就把实例接到这个班级，插件能像客户端一样收班级消息、确认已读；不给就只是学校级在线实例。
+- 一个班级只允许一台有效客户端（`uq_device_one_active_classroom_binding`），班里已有显示设备时返回 409，插件无法抢占。
+- 心跳会同步刷新 `devices.last_seen_at`，所以设备列表里同样显示在线；解绑会把这条客户端身份置为 `inactive` 并清空 `secret_hash`，旧令牌对插件接口和客户端接口同时失效（401）。
 
 **心跳与在线判定**
 
@@ -69,16 +83,17 @@ CampusRelay 后端服务，基于 **FastAPI + SQLAlchemy + Alembic + PostgreSQL*
 | `POST /school/plugins/bind-codes` | 学校管理员 | 签发一次性绑定码 |
 | `GET /school/plugins` | 学校管理员 | 本校绑定列表，含 `online` 统计 |
 | `POST /school/plugins/bindings/{id}/revoke` | 学校管理员 | 解绑，令牌立即失效 |
-| `POST /plugins/bind` | 无需登录，凭绑定码 | 换取绑定令牌（仅返回一次） |
+| `POST /plugins/bind` | 无需登录，凭绑定码 | 换取令牌（仅返回一次），返回 `device_id` 与可选的 `classroom_id` |
 | `POST /plugins/heartbeat` | 绑定令牌 | 上报版本、刷新在线状态 |
 | `GET /plugins/me` | 绑定令牌 | 自查绑定信息、学校名、插件信息 |
 
 **安全约定**
 
-- 绑定码只存 HMAC 摘要（带 `JOIN_CODE_PEPPER`），绑定令牌同样只存摘要，库里没有明文；列表只展示 `crp_AbCd…` 形式的提示串。
+- 绑定码只存 HMAC 摘要（带 `JOIN_CODE_PEPPER`）；令牌按 `devices.secret_hash` 的约定存 sha256 摘要（令牌本身是 32 字节随机串），库里没有明文，列表只展示 `crp_AbCd…` 形式的提示串。
 - 同一个 `plugin_id + instance_id` 只允许一条有效绑定：重复换令牌返回 409，需先解绑；解绑后同一实例可重新绑定，旧令牌立即 401。
 - 凭令牌调用遇到 `403`（插件被停用或绑定被解除）应停止重试并提示重新绑定，不要继续按间隔请求。
 - 绑定、解绑、登记、签发绑定码都写审计（分类「插件」），绑定记录里有实例标识与版本号。
+- 目前凭证是插件令牌；等 OAuth 客户端（`/oauth/clients` + `client_credentials`）合并后，插件可以改用 OAuth access token，服务端在 `get_plugin_binding` 一处同时认两种令牌即可，不需要改表。
 
 **Python 客户端示例**
 

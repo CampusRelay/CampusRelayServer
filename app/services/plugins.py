@@ -3,7 +3,8 @@
 这里只放与数据库无关的规则，方便路由层、测试和后台任务共用：
 
 * 绑定码：6 位大写字母 + 数字，15 分钟有效、一次性使用、连续失败 5 次作废；
-* 绑定令牌：``crp_`` 前缀 + 32 字节随机串，库里只存 HMAC 摘要（带 JOIN_CODE_PEPPER）；
+* 客户端令牌：``crp_`` 前缀 + 32 字节随机串，和设备的 ``device_secret`` 用同一种摘要
+  （sha256），所以同一个令牌既能打插件接口，也能当客户端凭证调 ``/devices/{id}/...``；
 * 心跳：插件每 30 秒发一次，超过 90 秒没来就算离线（读时实时计算，不依赖后台任务）。
 """
 
@@ -55,7 +56,8 @@ def new_binding_token() -> tuple[str, str]:
 
 
 def hash_binding_token(token: str) -> str:
-    return _digest("plugin-token", token.strip())
+    """与 ``app.auth.device.hash_device_secret`` 保持一致，令牌可同时用于客户端接口。"""
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
 
 
 def token_hint(token: str) -> str:
@@ -83,6 +85,12 @@ def binding_status(binding, now: datetime | None = None) -> str:
     return STATUS_OFFLINE
 
 
+def device_serial(plugin_slug: str, instance_id: str) -> str:
+    """插件实例在 devices 表里的序列号：固定长度，避免 slug + instance 超长。"""
+    digest = hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:16]
+    return f"plugin:{plugin_slug}:{digest}"
+
+
 def serialize_binding(binding, now: datetime | None = None) -> dict:
     plugin = binding.plugin
     return {
@@ -92,6 +100,7 @@ def serialize_binding(binding, now: datetime | None = None) -> dict:
         "plugin_name": plugin.name if plugin is not None else "",
         "school_id": binding.school_id,
         "instance_id": binding.instance_id,
+        "device_id": binding.device_id,
         "version": binding.version,
         "status": binding_status(binding, now),
         "token_hint": binding.token_hint,

@@ -67,6 +67,8 @@ class BindRequest(BaseModel):
     code: str = Field(min_length=6, max_length=12)
     instance_id: str = Field(min_length=8, max_length=64)
     version: str = Field(default="", max_length=32)
+    # 可选：把实例接到一个班级，之后就能像客户端一样收班级消息（一个班级只允许一台客户端）
+    classroom_id: int | None = Field(default=None, gt=0)
 
     @field_validator("instance_id")
     @classmethod

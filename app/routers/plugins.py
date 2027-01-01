@@ -4,7 +4,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth.dependencies import get_current_session, require_platform_admin
 from app.database import get_db
-from app.models import Plugin, PluginBinding, PluginBindingCode, School
+from app.models import (
+    Classroom,
+    Device,
+    DeviceBinding,
+    Plugin,
+    PluginBinding,
+    PluginBindingCode,
+    School,
+)
 from app.routers.devices import get_school_admin
 from app.schemas.plugins import (
     BindCodeCreate,
@@ -21,6 +29,7 @@ from app.services.plugins import (
     HEARTBEAT_TIMEOUT_SECONDS,
     STATUS_ONLINE,
     binding_status,
+    device_serial,
     generate_bind_code,
     hash_bind_code,
     hash_binding_token,
@@ -30,6 +39,8 @@ from app.services.plugins import (
     token_hint,
     utc_now,
 )
+
+PLUGIN_DEVICE_TYPE = "plugin"
 
 router = APIRouter(tags=["Plugins"])
 
@@ -280,6 +291,12 @@ def revoke_binding(
     binding.status = "revoked"
     binding.revoked_at = utc_now()
     binding.revoked_by_user_id = user.id
+    # 同步停用对应的客户端身份，旧令牌对公司端与客户端接口同时失效
+    if binding.device_id is not None:
+        device = db.get(Device, binding.device_id)
+        if device is not None:
+            device.status = "inactive"
+            device.secret_hash = None
     record_audit(
         db, user, "插件", "解绑",
         f"解绑插件「{binding.plugin.name if binding.plugin else binding.plugin_id}」实例 {binding.instance_id}",
@@ -292,6 +309,76 @@ def revoke_binding(
 
 
 # ---------------------------------------------------------------- 插件侧接口
+
+
+
+def _ensure_plugin_device(db: Session, plugin: Plugin, binding: PluginBinding, token_digest: str, now):
+    """给插件实例补一条客户端身份：device_type='plugin'，令牌同时就是 device_secret。"""
+    serial = device_serial(plugin.slug, binding.instance_id)
+    device = db.scalar(select(Device).where(Device.serial_number == serial))
+    if device is None:
+        device = Device(
+            serial_number=serial,
+            name=f"{plugin.name} · {binding.instance_id}"[:100],
+            device_type=PLUGIN_DEVICE_TYPE,
+            status="active",
+            secret_hash=token_digest,
+            enrollment_school_id=binding.school_id,
+            last_seen_at=now,
+        )
+        db.add(device)
+        db.flush()
+    else:
+        device.name = f"{plugin.name} · {binding.instance_id}"[:100]
+        device.device_type = PLUGIN_DEVICE_TYPE
+        device.status = "active"
+        device.secret_hash = token_digest
+        device.enrollment_school_id = binding.school_id
+        device.last_seen_at = now
+    binding.device_id = device.id
+    return device
+
+
+def _bind_plugin_classroom(db: Session, device, binding, classroom_id: int | None, now):
+    """可选：把插件实例接到一个班级，之后就能像客户端一样收班级消息。
+
+    注意一个班级只允许一台有效客户端，班级里已经有显示设备时会被占用。
+    """
+    if classroom_id is None:
+        return None
+
+    classroom = db.scalar(
+        select(Classroom).where(
+            Classroom.id == classroom_id,
+            Classroom.school_id == binding.school_id,
+            Classroom.status == "active",
+        )
+    )
+    if classroom is None:
+        raise HTTPException(status_code=400, detail="班级不存在或不属于这所学校")
+
+    current = db.scalar(
+        select(DeviceBinding).where(
+            DeviceBinding.device_id == device.id,
+            DeviceBinding.unbound_at.is_(None),
+        )
+    )
+    if current is not None:
+        if current.classroom_id != classroom.id:
+            raise HTTPException(status_code=409, detail="该实例已绑定到其他班级，请先在学校后台解绑")
+        return classroom
+
+    occupied = db.scalar(
+        select(DeviceBinding.device_id).where(
+            DeviceBinding.classroom_id == classroom.id,
+            DeviceBinding.unbound_at.is_(None),
+        )
+    )
+    if occupied is not None:
+        raise HTTPException(status_code=409, detail="这个班级已经绑定了一台客户端，插件无法占用")
+
+    db.add(DeviceBinding(device_id=device.id, classroom_id=classroom.id))
+    return classroom
 
 
 @router.post("/plugins/bind")
@@ -367,7 +454,10 @@ def bind_plugin(
             last_ip_hash=ip_hash,
         )
         db.add(binding)
-    db.flush()
+        db.flush()
+
+    device = _ensure_plugin_device(db, plugin, binding, token_digest, now)
+    classroom = _bind_plugin_classroom(db, device, binding, payload.classroom_id, now)
 
     code.used_at = now
     code.used_by_binding_id = binding.id
@@ -386,6 +476,10 @@ def bind_plugin(
     return {
         "token": token,
         "binding": serialize_binding(binding, now),
+        "device_id": device.id,
+        "device_type": PLUGIN_DEVICE_TYPE,
+        "classroom_id": classroom.id if classroom is not None else None,
+        "classroom_name": classroom.name if classroom is not None else None,
         "school_id": code.school_id,
         "school_name": school.name if school is not None else "",
         "plugin": _plugin_payload(plugin),
@@ -406,6 +500,11 @@ def plugin_heartbeat(
         binding.version = payload.version
     binding.last_heartbeat_at = now
     binding.last_ip_hash = hash_client_ip(_client_ip(request))
+    # 同一实例也是一条客户端设备记录，心跳同步刷新 last_seen_at，设备列表里同样显示在线
+    if binding.device_id is not None:
+        device = db.get(Device, binding.device_id)
+        if device is not None and device.status == "active":
+            device.last_seen_at = now
     db.commit()
     db.refresh(binding)
 

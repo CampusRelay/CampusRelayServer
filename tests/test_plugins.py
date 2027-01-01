@@ -8,6 +8,8 @@ from app.auth.security import hash_password
 from app.database import get_db
 from app.main import app
 from app.models import (
+    Classroom,
+    Device,
     PlatformAdmin,
     PluginBinding,
     PluginBindingCode,
@@ -69,8 +71,13 @@ def school_admin(db_session):
     db_session.add(
         SchoolMembership(user_id=user.id, school_id=school.id, role="admin", status="active")
     )
+    db_session.flush()
+    classroom = Classroom(
+        school_id=school.id, name="插件测试班级", code="PLUGIN_CLASS_01", status="active"
+    )
+    db_session.add(classroom)
     db_session.commit()
-    return user, school
+    return user, school, classroom
 
 
 def create_plugin(client, slug="docs-site", name="文档站"):
@@ -93,11 +100,11 @@ def issue_code(client, plugin_id):
     return response.json()["code"]
 
 
-def bind(client, code, instance_id="docs-instance-001", version="1.2.3"):
-    return client.post(
-        "/plugins/bind",
-        json={"code": code, "instance_id": instance_id, "version": version},
-    )
+def bind(client, code, instance_id="docs-instance-001", version="1.2.3", classroom_id=None):
+    payload = {"code": code, "instance_id": instance_id, "version": version}
+    if classroom_id is not None:
+        payload["classroom_id"] = classroom_id
+    return client.post("/plugins/bind", json=payload)
 
 
 def test_register_plugin_requires_platform_admin(client, platform_admin, school_admin):
@@ -141,6 +148,14 @@ def test_bind_and_heartbeat_flow(client, platform_admin, school_admin, db_sessio
     assert token.startswith("crp_")
     assert payload["binding"]["status"] == "online"
     assert payload["school_name"] == "插件测试学校"
+    assert payload["device_type"] == "plugin"
+    assert payload["device_id"] == payload["binding"]["device_id"]
+
+    device = db_session.get(Device, payload["device_id"])
+    assert device is not None
+    assert device.device_type == "plugin"
+    assert device.status == "active"
+    assert device.enrollment_school_id == payload["school_id"]
     assert payload["heartbeat_interval"] == 30
 
     # 令牌只存摘要，库里没有明文
@@ -367,3 +382,111 @@ def test_disabled_plugin_cannot_bind_or_heartbeat(
         "/plugins/heartbeat", json={}, headers={"Authorization": f"Bearer {token}"}
     )
     assert resumed.status_code == 200
+
+
+def test_plugin_acts_like_a_client_for_messages(
+    client, platform_admin, school_admin, db_session
+):
+    login(client, "plugin_root")
+    plugin = create_plugin(client)
+    login(client, "plugin_school_admin")
+    code = issue_code(client, plugin["plugin_id"])
+
+    classroom = db_session.scalar(
+        select(Classroom).where(Classroom.code == "PLUGIN_CLASS_01")
+    )
+    response = bind(client, code, classroom_id=classroom.id)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["classroom_id"] == classroom.id
+    assert payload["classroom_name"] == "插件测试班级"
+
+    device_id = payload["device_id"]
+    token = payload["token"]
+
+    # 同一个令牌直接当客户端凭证用：拉取班级消息
+    messages = client.get(
+        f"/devices/{device_id}/messages", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert messages.status_code == 200, messages.text
+    assert messages.json()["total"] == 0
+
+    # 没有令牌或令牌错都不行
+    assert client.get(f"/devices/{device_id}/messages").status_code == 401
+    assert (
+        client.get(
+            f"/devices/{device_id}/messages",
+            headers={"Authorization": "Bearer crp_wrong-token"},
+        ).status_code
+        == 401
+    )
+
+
+def test_classroom_can_host_only_one_client(client, platform_admin, school_admin, db_session):
+    login(client, "plugin_root")
+    plugin = create_plugin(client)
+    login(client, "plugin_school_admin")
+    classroom = db_session.scalar(
+        select(Classroom).where(Classroom.code == "PLUGIN_CLASS_01")
+    )
+
+    first = bind(client, issue_code(client, plugin["plugin_id"]), classroom_id=classroom.id)
+    assert first.status_code == 200, first.text
+
+    second = bind(
+        client,
+        issue_code(client, plugin["plugin_id"]),
+        instance_id="docs-instance-002",
+        classroom_id=classroom.id,
+    )
+    assert second.status_code == 409
+    assert "已经绑定" in second.json()["detail"]
+
+
+def test_revoke_disables_client_identity(client, platform_admin, school_admin, db_session):
+    login(client, "plugin_root")
+    plugin = create_plugin(client)
+    login(client, "plugin_school_admin")
+    classroom = db_session.scalar(
+        select(Classroom).where(Classroom.code == "PLUGIN_CLASS_01")
+    )
+    payload = bind(client, issue_code(client, plugin["plugin_id"]), classroom_id=classroom.id).json()
+    token = payload["token"]
+    device_id = payload["device_id"]
+    binding_id = payload["binding"]["binding_id"]
+
+    assert client.post(f"/school/plugins/bindings/{binding_id}/revoke").status_code == 200
+
+    device = db_session.get(Device, device_id)
+    assert device.status == "inactive"
+    assert device.secret_hash is None
+    assert (
+        client.get(
+            f"/devices/{device_id}/messages",
+            headers={"Authorization": f"Bearer {token}"},
+        ).status_code
+        == 401
+    )
+
+
+def test_heartbeat_refreshes_device_last_seen(
+    client, platform_admin, school_admin, db_session
+):
+    login(client, "plugin_root")
+    plugin = create_plugin(client)
+    login(client, "plugin_school_admin")
+    payload = bind(client, issue_code(client, plugin["plugin_id"])).json()
+
+    device = db_session.get(Device, payload["device_id"])
+    device.last_seen_at = None
+    db_session.commit()
+
+    beat = client.post(
+        "/plugins/heartbeat",
+        json={},
+        headers={"Authorization": f"Bearer {payload['token']}"},
+    )
+    assert beat.status_code == 200
+
+    db_session.refresh(device)
+    assert device.last_seen_at is not None

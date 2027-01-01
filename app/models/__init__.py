@@ -686,6 +686,7 @@ class PluginBinding(Base):
     __table_args__ = (
         UniqueConstraint("plugin_id", "instance_id", name="uq_plugin_bindings_plugin_instance"),
         UniqueConstraint("token_hash", name="uq_plugin_bindings_token_hash"),
+        UniqueConstraint("device_id", name="uq_plugin_bindings_device_id"),
         CheckConstraint(
             "status IN ('active', 'revoked')", name="ck_plugin_bindings_status"
         ),
@@ -701,6 +702,10 @@ class PluginBinding(Base):
         ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
     )
     instance_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 插件实例同时是一条 device 记录（device_type='plugin'），因此能像客户端一样收消息、走 WebSocket
+    device_id: Mapped[int | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL")
+    )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     token_hint: Mapped[str] = mapped_column(
         String(16), nullable=False, default="", server_default=text("''")
