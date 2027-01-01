@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import (
@@ -12,13 +12,17 @@ from app.auth.dependencies import (
     is_active_super_admin,
 )
 from app.auth.security import (
+    PASSWORD_MIN_LENGTH,
     create_session_token,
+    hash_password,
     hash_session_token,
+    validate_password_strength,
     verify_password,
 )
 from app.database import get_db
 from app.models import School, SchoolMembership, User, UserSession
-from app.schemas.auth import LoginRequest, SelectSchoolRequest
+from app.schemas.auth import ChangePasswordRequest, LoginRequest, SelectSchoolRequest
+from app.services.audit import record_audit
 from app.services.turnstile import verify_turnstile
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -121,6 +125,64 @@ def login(
         "expires_at": expires_at,
     }
 
+
+@router.post("/password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current: dict = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    """已登录用户修改自己的密码：验证原密码 → 校验强度 → 其他设备登录失效。"""
+    user = current["user"]
+    session = current["session"]
+
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="原密码不正确")
+
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=400, detail="新密码不能和原密码相同")
+
+    problem = validate_password_strength(payload.new_password, user.username)
+    if problem is not None:
+        raise HTTPException(status_code=400, detail=problem)
+
+    revoked = 0
+    try:
+        user.password_hash = hash_password(payload.new_password)
+        if payload.logout_other_sessions:
+            result = db.execute(
+                update(UserSession)
+                .where(
+                    UserSession.user_id == user.id,
+                    UserSession.session_id != session.session_id,
+                    UserSession.revoked_at.is_(None),
+                )
+                .values(revoked_at=datetime.now(timezone.utc))
+            )
+            revoked = getattr(result, "rowcount", 0) or 0
+        record_audit(
+            db,
+            user,
+            "账号",
+            "修改密码",
+            "修改自己的登录密码"
+            + (f"，其他 {revoked} 个会话已失效" if revoked else "，其他设备登录已失效"),
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+
+    return {
+        "status": "ok",
+        "message": (
+            "密码已更新，其他设备上的登录已失效"
+            if payload.logout_other_sessions
+            else "密码已更新"
+        ),
+        "revoked_sessions": revoked,
+        "min_length": PASSWORD_MIN_LENGTH,
+    }
 
 @router.get("/me")
 def get_me(

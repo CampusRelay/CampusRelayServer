@@ -2,10 +2,19 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth.security import hash_password
+from sqlalchemy import select
+
+from app.auth.security import hash_password, hash_session_token
 from app.database import get_db
 from app.main import app
-from app.models import PlatformAdmin, School, SchoolMembership, User
+from app.models import (
+    AuditLog,
+    PlatformAdmin,
+    School,
+    SchoolMembership,
+    User,
+    UserSession,
+)
 from app.services import turnstile as turnstile_service
 
 
@@ -208,3 +217,105 @@ def test_login_accepts_valid_turnstile(client, db_session, monkeypatch):
     assert response.status_code == 200
     assert captured["data"]["secret"] == "test-secret"
     assert captured["data"]["response"] == "valid-token"
+
+def test_change_password_success(client, db_session):
+    create_user(db_session)
+    assert login(client).status_code == 200
+
+    response = client.post(
+        "/auth/password",
+        json={"current_password": "TestPassword123", "new_password": "NewPassw0rd!2027"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["revoked_sessions"] == 0
+
+    client.cookies.clear()
+    assert login(client, password="TestPassword123").status_code == 401
+    assert login(client, password="NewPassw0rd!2027").status_code == 200
+
+    entry = db_session.scalar(
+        select(AuditLog).where(AuditLog.action == "修改密码").order_by(AuditLog.id.desc())
+    )
+    assert entry is not None
+    assert entry.category == "账号"
+
+
+def test_change_password_requires_current_password(client, db_session):
+    create_user(db_session)
+    assert login(client).status_code == 200
+
+    response = client.post(
+        "/auth/password",
+        json={"current_password": "WrongPassword", "new_password": "NewPassw0rd!2027"},
+    )
+
+    assert response.status_code == 400
+    assert "原密码" in response.json()["detail"]
+
+
+def test_change_password_rejects_weak_password(client, db_session):
+    create_user(db_session)
+    assert login(client).status_code == 200
+
+    for weak in ("short1", "12345678", "test_user123", "aaaaaaaaaaa"):
+        response = client.post(
+            "/auth/password",
+            json={"current_password": "TestPassword123", "new_password": weak},
+        )
+        assert response.status_code == 400, weak
+
+
+def test_change_password_revokes_other_sessions(client, db_session):
+    create_user(db_session)
+    first = login(client)
+    assert first.status_code == 200
+    old_token = first.json()["session_token"]
+    second = login(client)
+    assert second.status_code == 200
+    current_token = second.json()["session_token"]
+
+    response = client.post(
+        "/auth/password",
+        json={"current_password": "TestPassword123", "new_password": "NewPassw0rd!2027"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revoked_sessions"] == 1
+
+    db_session.expire_all()
+    sessions = {
+        row.token_hash: row.revoked_at
+        for row in db_session.scalars(
+            select(UserSession)
+            .where(
+                UserSession.token_hash.in_(
+                    [hash_session_token(old_token), hash_session_token(current_token)]
+                )
+            )
+            .execution_options(populate_existing=True)
+        )
+    }
+    assert sessions[hash_session_token(old_token)] is not None
+    assert sessions[hash_session_token(current_token)] is None
+    # 当前设备不受影响
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_change_password_can_keep_other_sessions(client, db_session):
+    create_user(db_session)
+    assert login(client).status_code == 200
+
+    response = client.post(
+        "/auth/password",
+        json={
+            "current_password": "TestPassword123",
+            "new_password": "NewPassw0rd!2027",
+            "logout_other_sessions": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revoked_sessions"] == 0
+    assert "其他设备" not in response.json()["message"]
