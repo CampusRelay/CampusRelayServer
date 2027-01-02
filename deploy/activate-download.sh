@@ -28,8 +28,12 @@ WORK_DIR="$(mktemp -d)"
 cleanup() { rm -rf -- "${WORK_DIR}"; }
 trap cleanup EXIT
 tar -xzf "${ARCHIVE}" -C "${WORK_DIR}"
-if [[ ! -f "${WORK_DIR}/index.html" || ! -f "${WORK_DIR}/releases.json" ]]; then
-  echo "download site archive is missing index.html or releases.json" >&2
+if [[ ! -f "${WORK_DIR}/index.html" || ! -f "${WORK_DIR}/releases.json" || ! -s "${WORK_DIR}/releases.json.sig" ]]; then
+  echo "download site archive is missing index.html, releases.json, or a non-empty releases.json.sig" >&2
+  exit 1
+fi
+if [[ ! "$(tr -d '\r\n' < "${WORK_DIR}/releases.json.sig")" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+  echo "download site archive has an invalid releases.json.sig (expected single-line Base64)" >&2
   exit 1
 fi
 if [[ ! "${ASSET_FILENAME}" =~ ^CampusRelayClient-[A-Za-z0-9._-]+-win-x64\.zip$ ]]; then
@@ -64,7 +68,7 @@ sudo install -d -o campusrelay -g campusrelay -m 755 "${SITE_ROOT}" "${RELEASES_
 NEW_RELEASE="${RELEASES_DIR}/${DEPLOY_SHA}"
 sudo rm -rf -- "${NEW_RELEASE}"
 sudo install -d -o campusrelay -g campusrelay -m 755 "${NEW_RELEASE}" "${NEW_RELEASE}/files"
-sudo cp "${WORK_DIR}/index.html" "${WORK_DIR}/releases.json" "${NEW_RELEASE}/"
+sudo cp "${WORK_DIR}/index.html" "${WORK_DIR}/releases.json" "${WORK_DIR}/releases.json.sig" "${NEW_RELEASE}/"
 sudo cp "${ASSET_PATH}" "${NEW_RELEASE}/files/${ASSET_FILENAME}"
 sudo chown -R campusrelay:campusrelay "${NEW_RELEASE}"
 sudo chmod -R u=rwX,go=rX "${NEW_RELEASE}"
@@ -90,6 +94,11 @@ server {
     }
 
     location = /releases.json {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        try_files $uri =404;
+    }
+
+    location = /releases.json.sig {
         add_header Cache-Control "no-cache, no-store, must-revalidate";
         try_files $uri =404;
     }
