@@ -26,6 +26,9 @@ EXPECTED_TABLES = {
     "message_user_preferences",
     "audit_logs",
     "device_diagnostic_reports",
+    "device_telemetry",
+    "device_policies",
+    "school_auto_enrollment_tokens",
 }
 
 
