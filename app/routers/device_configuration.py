@@ -191,6 +191,8 @@ def provision_device(
             status="active",
             secret_hash=hash_device_secret(secret),
             enrollment_school_id=school.id,
+            client_type=data.client_type or "campusrelay_client",
+            registration_source="enrollment_code",
         )
         db.add(device)
         db.flush()
@@ -217,7 +219,13 @@ def provision_device(
         raise HTTPException(status_code=409, detail="设备注册冲突，请重试") from error
 
     result = _configuration_response(device.id, db)
-    result.update({"serial_number": device.serial_number, "name": device.name, "device_secret": secret})
+    result.update({
+        "serial_number": device.serial_number,
+        "name": device.name,
+        "device_secret": secret,
+        "client_type": device.client_type,
+        "registration_source": device.registration_source,
+    })
     return result
 
 
@@ -235,6 +243,11 @@ def update_device_configuration(
     db: Session = Depends(get_db),
 ):
     device = _authenticate_device(device_id, request, db)
+    if device.registration_source == "auto":
+        raise HTTPException(
+            status_code=403,
+            detail="自动接入设备只能由学校管理员在学校管理网页绑定班级，不能通过设备接口自行绑定或换班",
+        )
     if device.enrollment_school_id is None:
         raise HTTPException(status_code=403, detail="设备尚未通过学校安装码授权，请重新使用设备安装码注册")
     school = db.get(School, device.enrollment_school_id)

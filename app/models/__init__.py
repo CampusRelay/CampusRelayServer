@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -197,6 +198,17 @@ class ClassroomMembership(Base):
 
 class Device(Base):
     __tablename__ = "devices"
+    __table_args__ = (
+        CheckConstraint(
+            "client_type IN ('campusrelay_client', 'classwidgets_plugin')",
+            name="ck_devices_client_type",
+        ),
+        CheckConstraint(
+            "registration_source IN ('enrollment_code', 'auto')",
+            name="ck_devices_registration_source",
+        ),
+        Index("ix_devices_enrollment_school_id", "enrollment_school_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     serial_number: Mapped[str] = mapped_column(
@@ -224,6 +236,22 @@ class Device(Base):
     enrollment_school_id: Mapped[int | None] = mapped_column(
         ForeignKey("schools.id", ondelete="SET NULL")
     )
+    client_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="campusrelay_client",
+        server_default="campusrelay_client"
+    )
+    registration_source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="enrollment_code",
+        server_default="enrollment_code"
+    )
+    auto_enrollment_token_id: Mapped[int | None] = mapped_column(
+        ForeignKey("school_auto_enrollment_tokens.id", ondelete="SET NULL")
+    )
+    reported_name: Mapped[str | None] = mapped_column(String(100))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claimed_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
 
     bindings: Mapped[list["DeviceBinding"]] = relationship(
         back_populates="device"
@@ -231,6 +259,117 @@ class Device(Base):
     deliveries: Mapped[list["MessageDelivery"]] = relationship(
         back_populates="device"
     )
+
+
+class SchoolAutoEnrollmentToken(Base):
+    __tablename__ = "school_auto_enrollment_tokens"
+    __table_args__ = (
+        UniqueConstraint(
+            "token_hash", name="uq_school_auto_enrollment_tokens_token_hash"
+        ),
+        Index("ix_school_auto_enrollment_tokens_school_id", "school_id"),
+        Index("ix_school_auto_enrollment_tokens_expires_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    school_id: Mapped[int] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
+    daily_limit: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10, server_default="10"
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeviceTelemetry(Base):
+    __tablename__ = "device_telemetry"
+    __table_args__ = (
+        CheckConstraint("uptime_seconds >= 0", name="ck_device_telemetry_uptime"),
+        CheckConstraint(
+            "notifications_received >= 0", name="ck_device_telemetry_received"
+        ),
+        CheckConstraint(
+            "notifications_failed >= 0", name="ck_device_telemetry_failed"
+        ),
+        CheckConstraint(
+            "policy_revision >= 0", name="ck_device_telemetry_policy_revision"
+        ),
+        Index(
+            "ix_device_telemetry_device_reported", "device_id", "reported_at"
+        ),
+        Index("ix_device_telemetry_reported_at", "reported_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+    app_version: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="", server_default=""
+    )
+    os_version: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="", server_default=""
+    )
+    uptime_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    ws_connected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    notifications_received: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    notifications_failed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    update_status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="", server_default=""
+    )
+    pending_version: Mapped[str | None] = mapped_column(String(30))
+    policy_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    reported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DevicePolicy(Base):
+    __tablename__ = "device_policies"
+    __table_args__ = (
+        UniqueConstraint("device_id", name="uq_device_policies_device_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    policy: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(),
+        onupdate=func.now(), nullable=False
+    )
+
 
 class DeviceEnrollmentCode(Base):
     __tablename__ = "device_enrollment_codes"
