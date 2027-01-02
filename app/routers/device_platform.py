@@ -256,10 +256,25 @@ def create_auto_enrollment_token(
     payload = data or AutoEnrollmentTokenCreate()
     school_name = db.scalar(select(School.name).where(School.id == school_id))
     now = utc_now()
-    raw_token = generate_auto_enrollment_token()
+    raw_token = ""
+    token_hash = ""
+    for _ in range(20):
+        candidate = generate_auto_enrollment_token()
+        candidate_hash = hash_auto_enrollment_token(candidate)
+        exists = db.scalar(
+            select(SchoolAutoEnrollmentToken.id).where(
+                SchoolAutoEnrollmentToken.token_hash == candidate_hash
+            )
+        )
+        if exists is None:
+            raw_token = candidate
+            token_hash = candidate_hash
+            break
+    if not raw_token:
+        raise HTTPException(status_code=503, detail="自动接入令牌生成冲突，请重试")
     row = SchoolAutoEnrollmentToken(
         school_id=school_id,
-        token_hash=hash_auto_enrollment_token(raw_token),
+        token_hash=token_hash,
         name=payload.name or "自动接入令牌",
         daily_limit=payload.daily_limit or AUTO_ENROLLMENT_TOKEN_DAILY_LIMIT,
         expires_at=now + timedelta(days=payload.expires_in_days or AUTO_ENROLLMENT_TOKEN_TTL_DAYS),

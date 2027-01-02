@@ -45,7 +45,7 @@
 
 - `GET /school/device-telemetry?limit=100`：本校设备遥测历史（新到旧，limit 1–200），含 `device_name`、`classroom_name`、`online`。
 - `GET /school/devices/{id}/policy`、`PUT /school/devices/{id}/policy`：PUT 请求体 `{"policy": {...}}`。允许字段：`telemetry_interval_minutes`(1–60)、`auto_update_enabled`(bool)、`update_channel`(仅 `stable`)、`target_version`(语义版本字符串)、`auto_install_enabled`(bool)、`install_window_start`/`install_window_end`(HH:MM)、`log_level`(`info`/`debug`)、`diagnostics_upload_enabled`(bool)。未知字段/非法值返回 422；保存后 revision 递增并写审计。
-- `POST /school/devices/auto-enrollment-tokens`：生成 `cr_auto_` 前缀令牌，默认 7 天有效、每天 10 台，原文只在本次响应返回；可选 `name`、`daily_limit`、`expires_in_days`。
+- `POST /school/devices/auto-enrollment-tokens`：生成 6 位字母数字自动接入令牌（至少包含一个字母和一个数字、不区分大小写，字符集与设备安装码一致），默认 7 天有效、每天 10 台，原文只在本次响应返回；可选 `name`、`daily_limit`、`expires_in_days`。
 - `GET /school/devices/auto-enrollment-tokens`：列出令牌（不返回原文），含 `expired`、`revoked`、`status`。
 - `DELETE /school/devices/auto-enrollment-tokens/{id}`：吊销。
 
