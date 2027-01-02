@@ -22,10 +22,10 @@ pluggy==1.7.0
 psycopg==3.3.11
 psycopg-binary==3.3.11
 pwdlib==0.4.2
-pycparser==3.12
+pycparser==3.13
 pydantic==2.14.4
 pydantic-core==2.50.5
-pydantic-settings==2.16.4
+pydantic-settings==2.17.0
 pygments==2.21.1
 pytest==9.2.0
 python-dotenv==1.2.5

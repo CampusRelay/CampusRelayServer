@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routers import auth, health, schools, school_registration
 from app.routers import device_websocket
 from app.routers import classroom_requests, device_configuration, devices, messages
+from app.routers import device_platform
 from app.routers import audit_logs, device_diagnostics, platform_admins, platform_users, school_admins, school_users, teacher_registration
 from app.services.retention import message_retention_loop
 
@@ -68,6 +69,8 @@ app.include_router(messages.router)
 app.include_router(device_websocket.router)
 
 app.include_router(device_configuration.router)
+
+app.include_router(device_platform.router)
 
 app.include_router(platform_users.router)
 app.include_router(school_users.router)
