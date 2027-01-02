@@ -246,6 +246,17 @@ bash /opt/campus-relay/incoming/deploy/activate.sh <完整的40位Git提交SHA>
 - 部署环境变量只保存在服务器 `/etc/campus-relay/server.env`。
 - 部署目标是 `/opt/campus-relay`，不触碰旧站点 `/var/www/filehub`。
 - 服务仅绑定 `127.0.0.1:8101`，不直接暴露公网端口。
+- 更新清单签名私钥只保存在 GitHub Actions Repository Secret `UPDATE_MANIFEST_PRIVATE_KEY`，不得提交到仓库、写入下载站产物或打印到日志。
+
+## 更新清单签名（下载站）
+
+官方客户端只信任经过签名的更新清单。下载站每次部署生成 `download-site/releases.json` 后，workflow 会用 RSA-PSS + SHA-256 对其**原始字节**签名，输出单行 Base64 的 `download-site/releases.json.sig`；两个文件一起上传、发布，`/releases.json` 与 `/releases.json.sig` 均配置为 `no-cache`。
+
+- 签名参数：RSA-PSS、SHA-256、MGF1-SHA-256，salt 长度 = SHA-256 摘要长度（32 字节），与 .NET 的 `RSA.VerifyData(manifestBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss)` 兼容。
+- 私钥：GitHub Actions Repository Secret `UPDATE_MANIFEST_PRIVATE_KEY`，内容为未加密 PEM（推荐 `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072` 生成的 PKCS#8，兼容 PKCS#1），至少 3072 位。**私钥只保存在 Secret 和负责人的离线安全位置，绝不能提交进仓库、写入下载站或打印到日志**。
+- 未配置 `UPDATE_MANIFEST_PRIVATE_KEY` 时，workflow 在签名步骤明确失败，不会发布未签名清单；`deploy/activate-download.sh` 也会拒绝缺少或为空的 `releases.json.sig` 的归档。
+- 客户端验证所用的 RSA 公钥由主代理用同一密钥对生成并内置到官方客户端，不在下载站提供，也不从网络获取。可在仓库 Variable `UPDATE_MANIFEST_PUBLIC_KEY` 中配置同一公钥（PEM），让部署后的校验步骤额外用 `openssl` 验签；不配置时只校验签名文件存在、非空且为合法 Base64。
+- 本地/CI 复用的签名脚本：`scripts/sign-update-manifest.sh`。密钥生成示例、本地验证与上线顺序见 [docs/update-manifest-signing.md](docs/update-manifest-signing.md)。
 
 ## 更新日志发布约定
 

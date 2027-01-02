@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/download-site.yml
       - deploy/activate-download.sh
+      - scripts/**
       - download-site/**
 
 permissions:
@@ -37,17 +38,21 @@ jobs:
         run: |
           set -euo pipefail
           changed=true
+          sig_present=false
           latest_tag=$(python3 -c 'import json; print(json.load(open("/tmp/client-release.json"))["tag_name"])')
           latest_sha=$(python3 -c 'import json; r=json.load(open("/tmp/client-release.json")); a=[x for x in r["assets"] if x["name"].endswith("-win-x64.zip")]; assert len(a)==1; print(a[0]["digest"].split(":",1)[1])')
           if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && curl -fsS --max-time 20 "https://download.orlyn.top/releases.json?t=${GITHUB_RUN_ID}" -o /tmp/current-download-manifest.json; then
             current_tag=$(python3 -c 'import json; print(json.load(open("/tmp/current-download-manifest.json"))["latest"]["tag"])' || true)
             current_sha=$(python3 -c 'import json; print(json.load(open("/tmp/current-download-manifest.json"))["latest"]["sha256"])' || true)
-            if [ "$current_tag" = "$latest_tag" ] && [ "$current_sha" = "$latest_sha" ]; then changed=false; fi
+            if curl -fsS --max-time 20 "https://download.orlyn.top/releases.json.sig?t=${GITHUB_RUN_ID}" -o /tmp/current-download-manifest.sig && [ -s /tmp/current-download-manifest.sig ]; then
+              sig_present=true
+            fi
+            if [ "$current_tag" = "$latest_tag" ] && [ "$current_sha" = "$latest_sha" ] && [ "$sig_present" = "true" ]; then changed=false; fi
           fi
           echo "changed=${changed}" >> "$GITHUB_OUTPUT"
-          echo "download-site-sync changed=${changed} event=${GITHUB_EVENT_NAME} latest=${latest_tag}"
+          echo "download-site-sync changed=${changed} event=${GITHUB_EVENT_NAME} latest=${latest_tag} signature=${sig_present}"
 
-      - name: Build download manifest and page archive
+      - name: Build download manifest
         if: steps.sync_guard.outputs.changed == 'true'
         run: |
           set -euo pipefail
@@ -80,7 +85,26 @@ jobs:
               print('ASSET_SHA=' + sha, file=env)
           print(json.dumps(manifest['latest'], ensure_ascii=False))
           PY
+
+      - name: Sign update manifest
+        if: steps.sync_guard.outputs.changed == 'true'
+        env:
+          UPDATE_MANIFEST_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${UPDATE_MANIFEST_PRIVATE_KEY:-}" ]; then
+            echo "::error title=Missing signing secret::UPDATE_MANIFEST_PRIVATE_KEY is not configured; refusing to publish an unsigned releases.json"
+            exit 1
+          fi
+          bash scripts/sign-update-manifest.sh download-site/releases.json download-site/releases.json.sig
+
+      - name: Package download site archive
+        if: steps.sync_guard.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          test -s download-site/releases.json.sig
           tar -C download-site -czf /tmp/campusrelay-download-site.tar.gz .
+          tar -tzf /tmp/campusrelay-download-site.tar.gz | grep -qx './releases.json.sig'
           ls -lh /tmp/campusrelay-download-site.tar.gz
 
       - name: Install deployment tools
@@ -121,8 +145,10 @@ jobs:
         run: |
           ssh -o ConnectTimeout=30 ssh.orlyn.top "bash -s -- ${GITHUB_SHA} /tmp/campusrelay-download-site-${GITHUB_SHA}.tar.gz '$ASSET_URL' '$ASSET_SHA' '$ASSET_NAME'" < deploy/activate-download.sh
 
-      - name: Verify download site and asset SHA-256
+      - name: Verify download site, asset SHA-256, and manifest signature
         if: steps.sync_guard.outputs.changed == 'true'
+        env:
+          UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.UPDATE_MANIFEST_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           sleep 6
@@ -130,6 +156,27 @@ jobs:
           grep -q 'CampusRelay' /tmp/download-page.html
           grep -q 'CampusRelay 校讯桥 · 下载中心' /tmp/download-page.html
           curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors "https://download.orlyn.top/releases.json" -o /tmp/download-manifest.json
+          curl -fsS --max-time 20 --retry 12 --retry-delay 3 --retry-all-errors "https://download.orlyn.top/releases.json.sig" -o /tmp/download-manifest.sig
+          test -s /tmp/download-manifest.sig
+          python3 - <<'PY'
+          import base64, json
+          raw = open('/tmp/download-manifest.sig', 'rb').read()
+          assert raw.strip(), 'releases.json.sig is empty'
+          text = raw.decode('ascii').strip()
+          assert '\n' not in text and '\r' not in text, 'releases.json.sig must be single-line Base64'
+          signature = base64.b64decode(text, validate=True)
+          assert len(signature) >= 256, f'RSA signature is suspiciously short: {len(signature)} bytes'
+          open('/tmp/download-manifest.sig.bin', 'wb').write(signature)
+          json.load(open('/tmp/download-manifest.json', encoding='utf-8'))
+          print('releases.json.sig present and decodes to', len(signature), 'bytes')
+          PY
+          if [ -n "${UPDATE_MANIFEST_PUBLIC_KEY:-}" ]; then
+            printf '%b\n' "$UPDATE_MANIFEST_PUBLIC_KEY" | tr -d '\r' > /tmp/update-manifest-public.pem
+            openssl dgst -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:digest -sigopt rsa_mgf1_md:sha256 -verify /tmp/update-manifest-public.pem -signature /tmp/download-manifest.sig.bin /tmp/download-manifest.json
+            echo "releases.json.sig cryptographically verified with UPDATE_MANIFEST_PUBLIC_KEY"
+          else
+            echo "UPDATE_MANIFEST_PUBLIC_KEY not configured; skipped optional cryptographic verification"
+          fi
           ASSET_PATH=$(python3 -c 'import json; print(json.load(open("/tmp/download-manifest.json"))["latest"]["file"])')
           curl -fsSL --max-time 180 --retry 3 "https://download.orlyn.top${ASSET_PATH}" -o /tmp/download-check.zip
           python3 - <<'PY'
