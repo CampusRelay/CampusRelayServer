@@ -224,7 +224,8 @@ def test_auto_enrollment_token_lifecycle_and_storage(db_session):
         assert created.status_code == 201, created.text
         data = created.json()
         raw = data["token"]
-        assert raw.startswith("cr_auto_") and len(raw) > 20
+        assert len(raw) == 6 and raw.isascii() and raw.isalnum() and raw.isupper()
+        assert any(ch.isalpha() for ch in raw) and any(ch.isdigit() for ch in raw)
         assert data["name"] == "高一新生"
         assert data["daily_limit"] == 10
         assert data["school_id"] == school.id
@@ -311,7 +312,7 @@ def test_auto_provision_device_pending_claim_bind_and_configuration_guard(db_ses
         response = client.post(
             "/devices/auto-provision",
             json={
-                "enrollment_token": raw,
+                "enrollment_token": raw.lower(),
                 "reported_name": "高三(1)班一体机",
                 "client_type": "classwidgets_plugin",
             },
@@ -554,7 +555,7 @@ def test_auto_provision_rejects_expired_revoked_and_unknown_tokens(db_session):
         assert response.json()["detail"] == "自动接入令牌无效、已过期或已吊销"
         assert instance_count(Device, db_session) == 0
 
-        unknown = "cr_auto_" + "x" * 32
+        unknown = "ZZZZZ9"
         response = client.post(
             "/devices/auto-provision", json={"enrollment_token": unknown}
         )
@@ -567,12 +568,23 @@ def test_auto_provision_rejects_expired_revoked_and_unknown_tokens(db_session):
         app.dependency_overrides.clear()
 
 
+def test_auto_enrollment_token_rejects_legacy_and_non_mixed_formats(db_session):
+    client = _client(db_session)
+    try:
+        for bad in ("cr_auto_" + "A" * 40, "123456", "ABCDEF", "ABC12"):
+            response = client.post(
+                "/devices/auto-provision", json={"enrollment_token": bad}
+            )
+            assert response.status_code == 422, (bad, response.status_code, response.text)
+    finally:
+        app.dependency_overrides.clear()
+
 def test_auto_provision_failed_tokens_are_rate_limited(db_session):
     client = _client(db_session)
     try:
         _admin, school, _classroom = _setup_school(db_session)
         _login_and_select(client, school)
-        unknown = "cr_auto_" + "y" * 32
+        unknown = "YYYYY8"
         for _ in range(5):
             response = client.post(
                 "/devices/auto-provision", json={"enrollment_token": unknown}

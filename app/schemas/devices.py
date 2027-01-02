@@ -63,16 +63,22 @@ class DeviceEnrollmentRequest(DeviceClassConfigUpdate):
 
 
 class AutoProvisionRequest(BaseModel):
-    enrollment_token: str = Field(min_length=8, max_length=200)
+    enrollment_token: str = Field(min_length=6, max_length=6)
     client_type: ClientType | None = None
     reported_name: str | None = Field(default=None, max_length=100)
 
     @field_validator("enrollment_token")
     @classmethod
     def clean_enrollment_token(cls, value):
-        value = value.strip()
-        if not value or any(ord(char) < 33 for char in value):
-            raise ValueError("自动接入令牌格式无效")
+        value = value.strip().upper()
+        if (
+            len(value) != 6
+            or not value.isascii()
+            or not value.isalnum()
+            or not any(char.isalpha() for char in value)
+            or not any(char.isdigit() for char in value)
+        ):
+            raise ValueError("自动接入令牌必须是 6 位字母和数字组合")
         return value
 
     @field_validator("reported_name")

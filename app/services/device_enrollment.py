@@ -15,7 +15,6 @@ ENROLLMENT_RATE_WINDOW = timedelta(minutes=15)
 ENROLLMENT_MAX_ATTEMPTS = 5
 ENROLLMENT_LOCK_DURATION = timedelta(minutes=15)
 ENROLLMENT_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-AUTO_ENROLLMENT_TOKEN_PREFIX = "cr_auto_"
 AUTO_ENROLLMENT_TOKEN_TTL_DAYS = 7
 AUTO_ENROLLMENT_TOKEN_DAILY_LIMIT = 10
 
@@ -37,11 +36,13 @@ def hash_enrollment_code(code: str) -> str:
 
 
 def generate_auto_enrollment_token() -> str:
-    return AUTO_ENROLLMENT_TOKEN_PREFIX + secrets.token_urlsafe(32)
+    """6 位、至少一个字母和一个数字，字符集与一次性设备安装码一致。"""
+    return generate_enrollment_code()
 
 
 def hash_auto_enrollment_token(token: str) -> str:
-    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+    payload = ("device-auto-enrollment:" + token.strip().upper()).encode("utf-8")
+    return hmac.new(get_pepper(), payload, hashlib.sha256).hexdigest()
 
 
 def _rate_key(request: Request) -> str:
